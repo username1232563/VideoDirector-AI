@@ -186,8 +186,9 @@ def _list_comfyui_workflows(args):
             obj=json.loads(f.read_text(encoding="utf-8"))
             prompt=obj.get("prompt",obj)
             valid=isinstance(prompt,dict) and bool(prompt) and all(isinstance(v,dict) and "class_type" in v for v in prompt.values())
-        except Exception: valid=False
-        files.append({"name":f.name,"api_format_valid":valid,"size_bytes":f.stat().st_size})
+            nodes=[{"node_id":str(k),"class_type":v.get("class_type"),"input_names":list((v.get("inputs") or {}).keys())} for k,v in prompt.items()] if valid else []
+        except Exception: valid=False; nodes=[]
+        files.append({"name":f.name,"api_format_valid":valid,"size_bytes":f.stat().st_size,"nodes":nodes})
     return {"workflows":files,"note":"Only ComfyUI API-format workflow JSON can be submitted."}
 
 def _replace_placeholders(value, replacements):
@@ -248,6 +249,7 @@ def _get_comfyui_job(args):
             for item in node.get(kind,[]) or []:
                 if not isinstance(item,dict) or not item.get("filename"): continue
                 filename=Path(str(item["filename"])).name
+                if any(x.get("comfyui_prompt_id")==prompt_id and x.get("name")==filename for x in data.get("media",[])): continue
                 query=urlencode({"filename":filename,"subfolder":str(item.get("subfolder","")),"type":str(item.get("type","output"))})
                 request=urllib.request.Request(get_settings()["comfyui_url"]+"/view?"+query)
                 try:
@@ -261,9 +263,12 @@ def _get_comfyui_job(args):
                                 total+=len(chunk)
                                 if total>2*1024*1024*1024: raise RuntimeError("Generated output exceeded 2 GB.")
                                 out.write(chunk)
-                    record={"id":uuid.uuid4().hex[:10],"name":filename,"relative_path":str(dest.relative_to(root)).replace("\\","/"),"size_bytes":dest.stat().st_size,"added_at":_now(),"metadata_status":"generated-by-comfyui"}
+                    record={"id":uuid.uuid4().hex[:10],"name":filename,"relative_path":str(dest.relative_to(root)).replace("\\","/"),"size_bytes":dest.stat().st_size,"added_at":_now(),"metadata_status":"generated-by-comfyui","comfyui_prompt_id":prompt_id}
                     data.setdefault("media",[]).append(record); saved.append(record)
                 except Exception as e:
+                    try:
+                        if "dest" in locals() and dest.exists(): dest.unlink()
+                    except Exception: pass
                     saved.append({"name":filename,"download_error":str(e)[:250]})
     data["updated_at"]=_now()
     (root/"project.json").write_text(json.dumps(data,indent=2,ensure_ascii=False),encoding="utf-8")
@@ -439,7 +444,7 @@ def chat(chat_id, text, project_id=None):
       "You can call the provided local tools when they help. Use tools instead of pretending to inspect or edit files. "
       "Never claim a task succeeded unless a tool returned success. Prefer safe, non-destructive actions. "
       "Never overwrite source media. Before voice likeness cloning, require the user to confirm they own the voice or have explicit permission. "
-      "Do not send media to external services. Explain missing tools clearly. For video generation, describe the required ComfyUI workflow and assets rather than inventing a finished render. When a project has recurring characters, read or create character bible profiles and preserve their fixed identity; only vary outfits, events, locations and actions when requested. Save a structured shot list when useful. Ask for permission before using a real person’s likeness or voice.")
+      "Do not send media to external services. Explain missing tools clearly. For video generation, check ComfyUI status and the active project workflow list. If an API workflow is available, inspect its node IDs and inputs, use reference-image upload when relevant, submit it with the correct prompt and input overrides, then check the returned job ID and import completed outputs. If no API workflow is available, ask the user to import a ComfyUI API-format workflow JSON; never pretend generation occurred. When a project has recurring characters, read or create character bible profiles and preserve their fixed identity; only vary outfits, events, locations and actions when requested. Save a structured shot list when useful. Ask for permission before using a real person’s likeness or voice. When a project has recurring characters, read or create character bible profiles and preserve their fixed identity; only vary outfits, events, locations and actions when requested. Save a structured shot list when useful. Ask for permission before using a real person’s likeness or voice.")
     context=""
     if project_id:
         try:
