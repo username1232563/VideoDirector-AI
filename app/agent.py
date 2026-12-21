@@ -3,6 +3,7 @@ import json, os, sys, time, tempfile, subprocess, shutil, urllib.request, urllib
 from urllib.parse import urlparse, urlencode
 from pathlib import Path
 from datetime import datetime, timezone
+import managed_comfyui
 
 DATA = Path(os.environ.get("VIDEODIRECTOR_HOME", Path.home() / "VideoDirectorAI"))
 CHATS = DATA / "chats"
@@ -75,7 +76,7 @@ def _tool_status():
       ("opendub","OpenDub","tools/opendub","dubbing"),
       ("voicestudio","VoiceStudio","tools/voicestudio","voice"),
       ("ltx-desktop","LTX Desktop","tools/ltx-desktop","video-generation"),
-      ("comfyui","ComfyUI","tools/optional/ComfyUI","workflow-engine"),
+      ("comfyui","ComfyUI",str(managed_comfyui.COMFY_ROOT),"workflow-engine"),
       ("musetalk","MuseTalk",str(Path(get_settings().get("musetalk_dir") or (DATA/"tools"/"MuseTalk"))),"lip-sync"),
     ]
     out=[]
