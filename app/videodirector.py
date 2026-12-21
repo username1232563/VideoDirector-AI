@@ -129,12 +129,12 @@ class Handler(BaseHTTPRequestHandler):
                 name=parse_qs(u.query).get("name",["video.mp4"])[0]
                 name=Path(name.replace("\\","/")).name
                 ext=Path(name).suffix.lower()
-                if ext not in {".mp4",".mov",".mkv",".webm",".avi",".m4v",".mp3",".wav",".m4a",".aac",".flac",".srt"}:
+                if ext not in {".mp4",".mov",".mkv",".webm",".avi",".m4v",".mp3",".wav",".m4a",".aac",".flac",".srt",".png",".jpg",".jpeg",".webp"}:
                     self.send_json({"error":"Unsupported media type"},415); return
                 length=int(self.headers.get("Content-Length","0"))
                 if length<=0: self.send_json({"error":"Empty upload"},400); return
                 if length>20*1024*1024*1024: self.send_json({"error":"File exceeds the 20 GB upload limit"},413); return
-                dest=p/"media"/("audio" if ext in {".mp3",".wav",".m4a",".aac",".flac"} else "originals")
+                dest=p/"references" if ext in {".png",".jpg",".jpeg",".webp"} else p/"media"/("audio" if ext in {".mp3",".wav",".m4a",".aac",".flac"} else "originals")
                 dest.mkdir(parents=True,exist_ok=True)
                 target=dest/(uuid.uuid4().hex[:8]+"_"+name); remaining=length
                 with target.open("wb") as out:
@@ -157,7 +157,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"chat":agent.new_chat()}); return
             if u.path=="/api/chat":
                 body=json.loads(self.read_body(256*1024) or b"{}")
-                result=agent.chat(body.get("chat_id"),body.get("message",""))
+                result=agent.chat(body.get("chat_id"),body.get("message",""),body.get("project_id"))
                 self.send_json(result); return
             if u.path=="/api/settings":
                 body=json.loads(self.read_body() or b"{}")
