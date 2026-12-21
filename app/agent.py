@@ -91,7 +91,57 @@ def _project_list(_args):
 
 def _project_details(args):
     p,d=_project(args["project_id"])
-    return {"project":{"id":d.get("id"),"name":d.get("name"),"notes":d.get("notes",""),"media":d.get("media",[]),"workflow":d.get("workflow",{})}}
+    return {"project":{"id":d.get("id"),"name":d.get("name"),"notes":d.get("notes",""),"media":d.get("media",[]),"workflow":d.get("workflow",{}),"characters":_read(p/"characters.json",[]),"shot_list":_read(p/"scripts"/"shotlist.json",{})}}
+
+
+def _list_characters(args):
+    root,data=_project(args["project_id"])
+    return {"characters":_read(root/"characters.json", [])}
+
+def _create_character(args):
+    root,data=_project(args["project_id"])
+    name=str(args.get("name","")).strip()[:80]
+    if not name: raise ValueError("Character name is required.")
+    if args.get("consent_confirmed") is not True:
+        raise ValueError("Confirm this is fictional or that you have permission to use the real person's likeness.")
+    path=root/"characters.json"
+    chars=_read(path, [])
+    existing=next((c for c in chars if c.get("name","").casefold()==name.casefold()),None)
+    profile={"id":existing.get("id") if existing else uuid.uuid4().hex[:10],
+      "name":name,"visual_description":str(args.get("visual_description",""))[:3000],
+      "fixed_identity":str(args.get("fixed_identity",""))[:3000],
+      "default_outfit":str(args.get("default_outfit",""))[:1000],
+      "voice_notes":str(args.get("voice_notes",""))[:1000],
+      "reference_media_ids":args.get("reference_media_ids",[])[:20],
+      "updated_at":_now()}
+    if existing: chars=[profile if c.get("id")==existing.get("id") else c for c in chars]
+    else: chars.append(profile)
+    path.write_text(json.dumps(chars,indent=2,ensure_ascii=False),encoding="utf-8")
+    return {"character":profile,"message":"Character bible saved. Keep fixed_identity unchanged across shots; vary only approved outfit, action, location and event details."}
+
+def _save_shot_list(args):
+    root,data=_project(args["project_id"])
+    scenes=args.get("scenes",[])
+    if not isinstance(scenes,list) or not scenes or len(scenes)>100: raise ValueError("Provide between 1 and 100 scenes.")
+    chars=_read(root/"characters.json", [])
+    known={c.get("name","").casefold() for c in chars}
+    clean=[]
+    for i,s in enumerate(scenes,1):
+        if not isinstance(s,dict): raise ValueError("Each scene must be an object.")
+        names=s.get("characters",[])
+        if not isinstance(names,list): raise ValueError("Scene characters must be a list.")
+        unknown=[n for n in names if str(n).casefold() not in known]
+        if unknown: raise ValueError("Create character profiles first: "+", ".join(map(str,unknown)))
+        clean.append({"scene_number":i,"title":str(s.get("title",""))[:120],
+          "event":str(s.get("event",""))[:500],"location":str(s.get("location",""))[:300],
+          "characters":names,"outfit_changes":str(s.get("outfit_changes",""))[:500],
+          "action":str(s.get("action",""))[:1000],"dialogue":str(s.get("dialogue",""))[:1500],
+          "camera_notes":str(s.get("camera_notes",""))[:500],
+          "continuity_rule":"Preserve each character's fixed_identity and reference_media_ids. Only change the scene-specific outfit/event/action when listed."})
+    result={"project_id":data.get("id"),"project_name":data.get("name"),"scenes":clean,"updated_at":_now()}
+    dest=root/"scripts"/"shotlist.json"; dest.parent.mkdir(parents=True,exist_ok=True)
+    dest.write_text(json.dumps(result,indent=2,ensure_ascii=False),encoding="utf-8")
+    return {"saved_to":"scripts/shotlist.json","scene_count":len(clean),"shot_list":result}
 
 def _tool_status_call(_args):
     return {"tools":_tool_status()}
@@ -184,11 +234,15 @@ TOOL_DEFS=[
  {"type":"function","function":{"name":"extract_audio","description":"Extract a WAV audio track from an imported video into the project. This creates a new file and never overwrites the original.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"media_id":{"type":"string"}},"required":["project_id","media_id"]}}},
  {"type":"function","function":{"name":"transcribe_media","description":"Transcribe an imported media file locally with faster-whisper and save an SRT subtitle file. Requires faster-whisper to be installed.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"media_id":{"type":"string"},"model_size":{"type":"string","enum":["tiny","base","small","medium"]}},"required":["project_id","media_id"]}}},
  {"type":"function","function":{"name":"detect_scenes","description":"Detect scene boundaries in an imported video and save a report. Requires PySceneDetect and FFmpeg.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"media_id":{"type":"string"}},"required":["project_id","media_id"]}}},
+
+ {"type":"function","function":{"name":"list_characters","description":"List character bible profiles for a project. Use these to keep the same character identity between scenes.","parameters":{"type":"object","properties":{"project_id":{"type":"string"}},"required":["project_id"]}}},
+ {"type":"function","function":{"name":"create_character_profile","description":"Create or update a project character bible. Preserve fixed_identity between scenes; outfits and scene events can vary. For real people, only proceed when the user confirms permission to use the likeness.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"name":{"type":"string"},"visual_description":{"type":"string"},"fixed_identity":{"type":"string"},"default_outfit":{"type":"string"},"voice_notes":{"type":"string"},"reference_media_ids":{"type":"array","items":{"type":"string"}},"consent_confirmed":{"type":"boolean"}},"required":["project_id","name","visual_description","fixed_identity","consent_confirmed"]}}},
+ {"type":"function","function":{"name":"save_shot_list","description":"Save a shot list for a project. Each scene can change event, location, outfit and action while preserving the fixed identity of existing character profiles.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"scenes":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"event":{"type":"string"},"location":{"type":"string"},"characters":{"type":"array","items":{"type":"string"}},"outfit_changes":{"type":"string"},"action":{"type":"string"},"dialogue":{"type":"string"},"camera_notes":{"type":"string"}},"required":["title","event","characters","action"]}}},"required":["project_id","scenes"]}}},
  {"type":"function","function":{"name":"open_tool","description":"Open one of the installed editor, dubbing, voice or generation tools. This only opens a configured app or source folder; it does not silently install software.","parameters":{"type":"object","properties":{"tool_id":{"type":"string","enum":["opencut","opencut-classic","opendub","voicestudio","ltx-desktop","comfyui","musetalk"]}},"required":["tool_id"]}}}
 ]
 FUNCTIONS={"list_projects":_project_list,"get_project_details":_project_details,"get_tool_status":_tool_status_call,
            "inspect_media":_probe_media,"extract_audio":_extract_audio,"transcribe_media":_transcribe,
-           "detect_scenes":_detect_scenes,"open_tool":_open_tool}
+           "detect_scenes":_detect_scenes,"open_tool":_open_tool,"list_characters":_list_characters,"create_character_profile":_create_character,"save_shot_list":_save_shot_list}
 
 def _call_ollama(messages, model, url):
     payload={"model":model,"messages":messages,"tools":TOOL_DEFS,"stream":False,"options":{"temperature":0.25}}
@@ -219,7 +273,7 @@ def new_chat():
     (CHATS/(cid+".json")).write_text(json.dumps(d,indent=2),encoding="utf-8")
     return d
 
-def chat(chat_id, text):
+def chat(chat_id, text, project_id=None):
     if not isinstance(text,str) or not text.strip(): raise ValueError("Write a message first.")
     if len(text)>12000: raise ValueError("Message is too long.")
     d=get_chat(chat_id)
@@ -233,7 +287,13 @@ def chat(chat_id, text):
       "Never claim a task succeeded unless a tool returned success. Prefer safe, non-destructive actions. "
       "Never overwrite source media. Before voice likeness cloning, require the user to confirm they own the voice or have explicit permission. "
       "Do not send media to external services. Explain missing tools clearly. For video generation, describe the required ComfyUI workflow and assets rather than inventing a finished render.")
-    messages=[{"role":"system","content":system}]
+    context=""
+    if project_id:
+        try:
+            pr,pd=_project(project_id)
+            context=" Current active project: "+str(pd.get("name"))+" (project_id="+str(project_id)+"). Media: "+json.dumps(pd.get("media",[]),ensure_ascii=False)[:5000]+". Character profiles: "+json.dumps(_read(pr/"characters.json",[]),ensure_ascii=False)[:4000]+". Use this project unless the user asks otherwise."
+        except Exception: context=" Active project ID supplied but could not be loaded."
+    messages=[{"role":"system","content":system+context}]
     for m in d["messages"][-24:]:
         messages.append({"role":m["role"],"content":m.get("content","")})
     calls=[]
