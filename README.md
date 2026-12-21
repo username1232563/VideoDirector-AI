@@ -13,7 +13,7 @@ A local-first video production workspace that brings together established open-s
    ```
 
 3. Double-click `scripts\\start.bat`.
-4. Optional: run `scripts\\install-ai-tools.bat` to download ComfyUI and MuseTalk source and install local transcription/scene-analysis packages.
+4. Optional: run `scripts\\install-ai-tools.bat` to download ComfyUI, MuseTalk, IPAdapter Plus and Piper source, and install Piper TTS, transcription and scene-analysis packages.
 
 The dashboard opens at `http://127.0.0.1:8765`. No pip packages or API keys are required for the project manager. Install FFmpeg separately if you want automatic media metadata.
 
@@ -38,6 +38,7 @@ Run `git submodule update --init --recursive` to populate the folders after a no
 - Keeps local chat history and sends project context to a Qwen model through Ollama.
 - Lets Qwen call an allowlisted set of local tools when relevant: inspect projects/media, extract audio and frames, create contact sheets and proxies, trim clips, normalize audio, transcribe speech, detect scenes, manage character bibles and save shot lists.
 - Connects to the local ComfyUI API to submit imported workflows, check jobs and copy generated outputs into the project.
+- Runs a saved shot list through ComfyUI scene generation, Piper dialogue, MuseTalk lip-sync when configured (or audio muxing), and FFmpeg export using the `render_episode` tool.
 - Shows tool availability and opens installed upstream applications or their source folders.
 
 ## AI Director and character continuity
@@ -48,9 +49,9 @@ Project character profiles keep fixed visual identity details, reference image I
 
 ## Integration boundaries
 
-OpenCut, OpenDub, VoiceStudio, LTX Desktop and MuseTalk remain separate upstream applications with their own dependencies and project formats. OpenCut/OpenDub/VoiceStudio/LTX are currently launched through documented handoffs; MuseTalk requires its own environment and model weights and is not yet an automatic end-to-end adapter. ComfyUI API workflow submission is integrated, but a suitable API-format workflow and its custom nodes/models must already be installed.
+OpenCut, OpenDub, VoiceStudio, LTX Desktop and MuseTalk remain separate upstream applications with their own dependencies and project formats. OpenCut/OpenDub/VoiceStudio/LTX are currently launched through documented handoffs; MuseTalk has a callable inference adapter but requires its own environment and model weights. Piper has a callable TTS adapter but requires a selected voice model. These tools are not silently installed with model weights. ComfyUI API workflow submission is integrated, but a suitable API-format workflow and its custom nodes/models must already be installed. The app does not yet provide a universal one-click script-to-video pipeline.
 
-See [docs/AI_TOOLS.md](docs/AI_TOOLS.md), [UPSTREAM.md](UPSTREAM.md), [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md), and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+See [docs/AI_TOOLS.md](docs/AI_TOOLS.md), [docs/CHARACTER_VOICE_VIDEO_PIPELINE.md](docs/CHARACTER_VOICE_VIDEO_PIPELINE.md), [UPSTREAM.md](UPSTREAM.md), [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md), and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 See [UPSTREAM.md](UPSTREAM.md), [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md), and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

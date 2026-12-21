@@ -1,63 +1,73 @@
 # Optional AI tools and local production pipeline
 
-VideoDirector AI keeps upstream projects separate. The installer downloads source code only; it does not silently download multi-gigabyte model weights or install incompatible CUDA/PyTorch builds.
+VideoDirector keeps upstream projects separate. Its own adapters call their documented CLI/API interfaces. The installer fetches source and installs small Python packages; model weights are never silently downloaded.
 
-## Tool integrations
+## What is integrated
 
-| Tool | Purpose | Current integration |
+| Tool | Purpose | Integration |
 |---|---|---|
-| [OpenCut](https://github.com/OpenCut-app/OpenCut) + OpenCut Classic | Timeline editing | Existing source submodules; launch handoff |
-| [OpenDub](https://github.com/estebanstifli/OpenDub) | Dubbing | Existing source submodule; launch handoff |
-| [VoiceStudio](https://github.com/debpalash/VoiceStudio) | Voice tools | Existing source submodule; launch handoff |
-| [LTX Desktop](https://github.com/Lightricks/LTX-Desktop) | AI video generation | Existing source submodule; launch handoff |
-| [ComfyUI](https://github.com/Comfy-Org/ComfyUI) | Local image, video, audio and model workflows | Local API status, API-workflow import, workflow submission, job status and output import |
-| [MuseTalk](https://github.com/TMElyralab/MuseTalk) | Audio-driven lip-sync | Optional source download; separate environment and weights required |
-| [faster-whisper](https://github.com/SYSTRAN/faster-whisper) | Local speech transcription | Agent can transcribe media and save SRT subtitles |
-| [PySceneDetect](https://github.com/Breakthrough/PySceneDetect) | Scene-boundary detection | Agent can detect cuts and save reports |
-| Ollama + Qwen | Local reasoning and tool selection | Local chat, tool calling, persistent chat history and project context |
+| Ollama + Qwen | Local director and tool selection | Chat, project context, chat history and allowlisted tool calls |
+| ComfyUI | Local generation | API workflow import, submit, queue/history polling, reference upload and output import |
+| Piper TTS | Local dialogue generation | Calls the installed `piper-tts` CLI using a user-selected ONNX voice model |
+| MuseTalk 1.5 | Audio-driven lip-sync | Calls its documented inference module in a separately configured Python environment |
+| FFmpeg | Editing and export | Basic media tools plus ordered MP4 episode assembly and dialogue audio muxing |
+| faster-whisper / PySceneDetect | Transcription and scene detection | Local agent tools |
+| OpenCut / OpenDub / VoiceStudio / LTX Desktop | Editing, dubbing, voice and video generation | Original source submodules and documented launch/import handoffs; not one shared project format |
 
-Qwen chooses relevant allowlisted tools automatically; it does not run every tool for every message. The agent never receives an arbitrary shell-command tool.
+## Install
 
-## Install optional tools
+Run `scripts/install-ai-tools.bat`. It downloads ComfyUI, MuseTalk, IPAdapter Plus and Piper source into separate folders, and installs `piper-tts`, faster-whisper and PySceneDetect for the Python launcher environment.
 
-Run scripts/install-ai-tools.bat, or click **Install extra AI tools** in the app. The script clones ComfyUI and MuseTalk into tools/optional and installs faster-whisper and PySceneDetect into the Python environment.
+The installer does not download model weights. Follow the upstream instructions for ComfyUI and MuseTalk, and download only voice/model files whose licenses you have checked.
 
-Then follow each upstream project's own Windows installation instructions:
-- ComfyUI: create its own Python environment, install the PyTorch build matching your GPU, install its requirements and download the models needed by your chosen workflow.
-- MuseTalk: use its documented environment and download its model weights separately.
-- Ollama: start the local Ollama service and pull a Qwen model that supports tool calling. Select that model in VideoDirector Settings.
-- FFmpeg: install FFmpeg and make sure ffmpeg and ffprobe are on PATH.
+## Configure Piper
 
-## Use ComfyUI generation from chat
+1. Install `piper-tts` in the Python environment used by the app (the installer uses `py -3` on Windows).
+2. Download a suitable Piper voice model and its matching JSON config.
+3. In Settings, set **Piper voice model (.onnx)** to the full path of the ONNX file.
+4. Ask the AI Director to generate a dialogue line.
 
-1. Start ComfyUI with its local API enabled (default address http://127.0.0.1:8188).
-2. In ComfyUI, export a workflow using its API-format JSON export, not the regular canvas workflow export.
-3. Open a VideoDirector project and import the JSON file alongside your media.
-4. Import reference images into the same project. Ask the AI Director to create or read a character profile and preserve the character's fixed identity.
-5. Ask it to list the project's ComfyUI workflows and generate the requested scene. It can upload an image reference, fill workflow placeholders ({{PROMPT}}, {{NEGATIVE_PROMPT}}, {{SEED}}), apply node input overrides, submit the job and import the generated outputs.
-6. If a workflow requires custom nodes or models that are missing in ComfyUI, install those in ComfyUI first.
+The adapter invokes `python -m piper -m <model.onnx> -f <output.wav> -- <text>`. This is ordinary text-to-speech, not voice cloning. Voice models have separate licenses; review their model cards. See the [official Piper CLI documentation](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/CLI.md) and [voice licensing notes](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/VOICES.md).
 
-A workflow must be designed for the model and task you want. The app cannot guess the right node graph or install every model weight automatically.
+## Configure MuseTalk 1.5
 
-## Character continuity and lip-sync
+MuseTalk requires its own compatible Python environment, dependencies and model weights. Do not install its dependency set into VideoDirector's Python environment.
 
-Project character profiles store visual descriptions, fixed identity details, default outfits, voice notes and reference image IDs. Shot lists can vary event, outfit, location, action and dialogue while keeping the fixed identity details attached to each character. ComfyUI reference workflows can help reduce identity drift, but cannot guarantee identical characters in every frame.
+In Settings, provide:
+- MuseTalk source folder (the downloaded `tools/optional/MuseTalk` directory)
+- Python executable from the MuseTalk environment
+- MuseTalk v1.5 UNet weights (`models/musetalkV15/unet.pth`)
+- Matching UNet config (`models/musetalkV15/musetalk.json`)
+- Whisper model folder (`models/whisper`)
 
-MuseTalk can be used for audio-driven lip-sync after its separate environment and models are installed. It is not yet an automatic end-to-end adapter in VideoDirector; open its installed source and follow its upstream run instructions. OpenDub and VoiceStudio remain separate tools.
+The adapter creates a temporary inference YAML and temporary input copies, then calls the upstream `python -m scripts.inference` interface with v1.5, batch size 2 and float16. It copies the result into the project and removes its temporary job folder. It does not edit upstream source files. FFmpeg must be available on PATH. On an 8 GB GPU, processing can still be slow or fail for long/high-resolution clips; use short clips and test with a small sample first.
 
-## Current limitations
+See the [official MuseTalk inference instructions](https://github.com/TMElyralab/MuseTalk).
 
-- The app has local Qwen tool calling, chat history, project context, character bibles, shot lists, media inspection, frame extraction, contact sheets, proxy creation, clip trimming, audio normalization, transcription, scene detection and ComfyUI API workflow execution.
-- MuseTalk is downloaded and listed, but the app does not yet drive its full inference pipeline automatically.
-- OpenCut, OpenDub, VoiceStudio and LTX Desktop are launched through their own documented build/install commands; the app does not pretend their project formats are already interchangeable.
-- Model weights are not included in the EXE or ZIP. Model selection, GPU memory use, and speed depend on the workflow and model.
+## ComfyUI generation and character references
 
-## Safety, privacy and licensing
+1. Start ComfyUI at `http://127.0.0.1:8188`.
+2. Export a workflow in ComfyUI API format, not the normal canvas JSON.
+3. Import it into the active VideoDirector project together with reference images.
+4. Ask Qwen to read/create character profiles and preserve their fixed identity.
+5. Have Qwen inspect the workflow nodes, upload reference images, map the returned image names to the correct image input nodes, submit the prompt and poll the job.
 
-- Only use a real person's face or voice when you own it or have their explicit permission.
-- Keep original footage unchanged; processing creates new project outputs.
-- Local tools remain local unless you explicitly configure a remote provider.
-- Check each upstream LICENSE, model card, model-weight terms and dependency licenses before commercial use. Code licenses do not automatically cover model weights or training data.
-- MuseTalk source code is MIT according to its upstream repository; review current upstream model terms before distributing weights.
-- ComfyUI is GPL-3.0; account for its license obligations if redistributing or modifying it.
-- faster-whisper is MIT and PySceneDetect is BSD-3-Clause; verify current upstream files before shipping a combined installer.
+IPAdapter Plus is an optional ComfyUI custom node, not an automatic character-consistency guarantee. The workflow must explicitly connect its reference image nodes to the relevant conditioning nodes. For multi-character scenes, use a workflow designed for multiple separate reference inputs. Identity consistency must be visually tested; it cannot be guaranteed.
+
+## Finish an episode
+
+For a complete episode, save a shot list, import a video-output ComfyUI API workflow, ensure each character has one reference image and configure a Piper voice model. Ask Qwen to render the episode and name the workflow file. It calls the `render_episode` tool, which submits each scene, uploads character references to the workflow's `LoadImage` nodes, waits for ComfyUI, generates dialogue with Piper, runs MuseTalk when configured (or attaches dialogue audio when MuseTalk is not configured), and exports the ordered clips with FFmpeg. A `production.json` manifest records scene results and errors. The tool requires exactly one `LoadImage` node per character in the scene, connected to the workflow's reference-conditioning graph. It currently uses the project's configured Piper voice for dialogue; per-character voice selection and resumable job recovery are not implemented yet.
+
+## Important limitations
+
+- ComfyUI requires a task-appropriate API workflow, custom nodes and model weights. There is no universal workflow.
+- Piper's installed voice and model file must match; voice quality and Norwegian language support depend on the selected model.
+- MuseTalk requires a face-visible input video and compatible weights. It does not guarantee perfect lip-sync for every face, language or clip.
+- Character reference conditioning reduces drift but does not guarantee identical characters.
+- OpenCut, OpenDub, VoiceStudio and LTX Desktop remain independent upstream applications. They are not yet one fully interchangeable editor pipeline.
+- Model downloads can be large. Nothing downloads weights silently.
+- The EXE is the VideoDirector dashboard/orchestrator, not a bundled copy of every upstream model or application.
+
+## Licensing and permissions
+
+Keep upstream license files and attribution intact. Piper and IPAdapter Plus are GPL-3.0; MuseTalk code is MIT. Check model cards, voice model terms and third-party dependencies separately. Only use real people's faces or voices with their permission.
