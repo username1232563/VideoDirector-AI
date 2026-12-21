@@ -122,6 +122,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"error":"Not found"},404)
     def do_POST(self):
         u=urlparse(self.path)
+        origin=self.headers.get("Origin")
+        if origin:
+            parsed_origin=urlparse(origin)
+            if parsed_origin.hostname not in {"127.0.0.1","localhost","::1"} or parsed_origin.port not in {None,self.server.server_port}:
+                self.send_json({"error":"Cross-origin requests are not allowed."},403); return
         try:
             if u.path.startswith("/api/projects/") and u.path.endswith("/media"):
                 pid=u.path.split("/")[-2]; p=safe_project(pid); f=p/"project.json"; d=read_json(f,None)
