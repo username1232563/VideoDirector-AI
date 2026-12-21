@@ -51,7 +51,7 @@ Project character profiles keep fixed visual identity details, reference image I
 
 OpenCut, OpenDub, VoiceStudio, LTX Desktop and MuseTalk remain separate upstream applications with their own dependencies and project formats. OpenCut/OpenDub/VoiceStudio/LTX are currently launched through documented handoffs; MuseTalk has a callable inference adapter but requires its own environment and model weights. Piper has a callable TTS adapter but requires a selected voice model. These tools are not silently installed with model weights. ComfyUI API workflow submission is integrated, but a suitable API-format workflow and its custom nodes/models must already be installed. The app does not yet provide a universal one-click script-to-video pipeline.
 
-See [docs/AI_TOOLS.md](docs/AI_TOOLS.md), [docs/CHARACTER_VOICE_VIDEO_PIPELINE.md](docs/CHARACTER_VOICE_VIDEO_PIPELINE.md), [UPSTREAM.md](UPSTREAM.md), [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md), and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+See [docs/AUTONOMOUS_EPISODE_DIRECTOR.md](docs/AUTONOMOUS_EPISODE_DIRECTOR.md) for the plain-language episode workflow, prerequisites and verified limitations. Also see [docs/AI_TOOLS.md](docs/AI_TOOLS.md), [docs/CHARACTER_VOICE_VIDEO_PIPELINE.md](docs/CHARACTER_VOICE_VIDEO_PIPELINE.md), [UPSTREAM.md](UPSTREAM.md), [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md), and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 See [UPSTREAM.md](UPSTREAM.md), [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md), and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
