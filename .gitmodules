@@ -1,0 +1,19 @@
+[submodule "tools/opencut"]
+	path = tools/opencut
+	url = https://github.com/OpenCut-app/OpenCut
+
+[submodule "tools/opencut-classic"]
+	path = tools/opencut-classic
+	url = https://github.com/OpenCut-app/opencut-classic
+
+[submodule "tools/opendub"]
+	path = tools/opendub
+	url = https://github.com/estebanstifli/OpenDub
+
+[submodule "tools/voicestudio"]
+	path = tools/voicestudio
+	url = https://github.com/debpalash/VoiceStudio
+
+[submodule "tools/ltx-desktop"]
+	path = tools/ltx-desktop
+	url = https://github.com/Lightricks/LTX-Desktop

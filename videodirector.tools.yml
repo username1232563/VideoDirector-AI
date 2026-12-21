@@ -1,0 +1,24 @@
+version: 1
+name: VideoDirector AI
+description: Orchestrates independent upstream video and voice tools without rewriting them.
+components:
+  opencut:
+    path: tools/opencut
+    role: video-editor
+    launch: manual-until-adapter-verified
+  opencut-classic:
+    path: tools/opencut-classic
+    role: legacy-video-editor
+    launch: manual-until-adapter-verified
+  opendub:
+    path: tools/opendub
+    role: dubbing
+    launch: manual-until-adapter-verified
+  voicestudio:
+    path: tools/voicestudio
+    role: voice-studio
+    launch: manual-until-adapter-verified
+  ltx-desktop:
+    path: tools/ltx-desktop
+    role: video-generation
+    launch: manual-until-adapter-verified
