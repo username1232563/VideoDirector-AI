@@ -76,7 +76,7 @@ def _tool_status():
       ("voicestudio","VoiceStudio","tools/voicestudio","voice"),
       ("ltx-desktop","LTX Desktop","tools/ltx-desktop","video-generation"),
       ("comfyui","ComfyUI","tools/optional/ComfyUI","workflow-engine"),
-      ("musetalk","MuseTalk","tools/optional/MuseTalk","lip-sync"),
+      ("musetalk","MuseTalk",str(Path(get_settings().get("musetalk_dir") or (DATA/"tools"/"MuseTalk"))),"lip-sync"),
     ]
     out=[]
     for key,name,path,role in defs:
