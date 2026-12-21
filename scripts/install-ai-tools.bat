@@ -9,7 +9,7 @@ if errorlevel 1 (
 )
 if not exist tools\optional mkdir tools\optional
 echo.
-echo [1/4] Getting ComfyUI - local image, video, audio and workflow engine...
+echo [1/6] Getting ComfyUI - local image, video, audio and workflow engine...
 if not exist tools\optional\ComfyUI (
   git clone --depth 1 https://github.com/Comfy-Org/ComfyUI.git tools\optional\ComfyUI
 ) else (
@@ -17,7 +17,7 @@ if not exist tools\optional\ComfyUI (
 )
 if errorlevel 1 goto failed
 echo.
-echo [2/4] Getting MuseTalk - audio-driven lip-sync implementation...
+echo [2/6] Getting MuseTalk - audio-driven lip-sync implementation...
 if not exist tools\optional\MuseTalk (
   git clone --depth 1 https://github.com/TMElyralab/MuseTalk.git tools\optional\MuseTalk
 ) else (
