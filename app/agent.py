@@ -21,11 +21,11 @@ def get_settings():
     d = _read(SETTINGS, {})
     return {"model": d.get("model", "qwen3:8b"), "ollama_url": d.get("ollama_url", OLLAMA), "comfyui_url": d.get("comfyui_url", os.environ.get("COMFYUI_HOST", "http://127.0.0.1:8188")),
             "auto_tools": bool(d.get("auto_tools", True)), "theme": d.get("theme", "midnight"),
-            "accent": d.get("accent", "violet"), "piper_model_path": d.get("piper_model_path", ""), "musetalk_dir": d.get("musetalk_dir", ""), "musetalk_python": d.get("musetalk_python", ""), "musetalk_unet": d.get("musetalk_unet", ""), "musetalk_unet_config": d.get("musetalk_unet_config", ""), "musetalk_whisper_dir": d.get("musetalk_whisper_dir", "")}
+            "accent": d.get("accent", "violet"), "piper_model_path": d.get("piper_model_path", ""), "piper_python_path": d.get("piper_python_path", ""), "musetalk_dir": d.get("musetalk_dir", ""), "musetalk_python": d.get("musetalk_python", ""), "musetalk_unet": d.get("musetalk_unet", ""), "musetalk_unet_config": d.get("musetalk_unet_config", ""), "musetalk_whisper_dir": d.get("musetalk_whisper_dir", "")}
 
 def save_settings(data):
     old = get_settings()
-    allowed = {"model", "ollama_url", "comfyui_url", "auto_tools", "theme", "accent", "piper_model_path", "musetalk_dir", "musetalk_python", "musetalk_unet", "musetalk_unet_config", "musetalk_whisper_dir"}
+    allowed = {"model", "ollama_url", "comfyui_url", "auto_tools", "theme", "accent", "piper_model_path", "piper_python_path", "musetalk_dir", "musetalk_python", "musetalk_unet", "musetalk_unet_config", "musetalk_whisper_dir"}
     for k in allowed:
         if k in data: old[k] = data[k]
     old["ollama_url"] = str(old["ollama_url"]).rstrip("/")
@@ -59,10 +59,11 @@ def _project(project_id):
     return root,data
 
 def _piper_runtime_available():
-    py=shutil.which("py") if getattr(sys,"frozen",False) else sys.executable
+    configured=str(get_settings().get("piper_python_path","")).strip()
+    py=configured or (shutil.which("py") if getattr(sys,"frozen",False) else sys.executable)
     if not py: py=shutil.which("python")
     if not py: return False
-    cmd=[py,"-3","-c","import piper"] if Path(py).name.lower() in {"py","py.exe"} else [py,"-c","import piper"]
+    cmd=[py,"-c","import piper"]
     try: return subprocess.run(cmd,capture_output=True,timeout=15).returncode==0
     except Exception: return False
 
@@ -75,7 +76,7 @@ def _tool_status():
       ("voicestudio","VoiceStudio","tools/voicestudio","voice"),
       ("ltx-desktop","LTX Desktop","tools/ltx-desktop","video-generation"),
       ("comfyui","ComfyUI","tools/optional/ComfyUI","workflow-engine"),
-      ("musetalk","MuseTalk","tools/optional/MuseTalk","lip-sync"),
+      ("musetalk","MuseTalk",str(Path(get_settings().get("musetalk_dir") or (DATA/"tools"/"MuseTalk"))),"lip-sync"),
     ]
     out=[]
     for key,name,path,role in defs:
@@ -397,8 +398,8 @@ def _generate_voice_line(args):
     if not text or len(text)>3000: raise ValueError("Dialogue must contain between 1 and 3000 characters.")
     settings=get_settings()
     model=_configured_file(settings,"piper_model_path","Piper voice model",".onnx")
-    py=shutil.which("py") if getattr(sys,"frozen",False) else sys.executable
-    if getattr(sys,"frozen",False) and not py: py=shutil.which("python")
+    py=str(settings.get("piper_python_path","")).strip() or (shutil.which("py") if getattr(sys,"frozen",False) else sys.executable)
+    if not py: py=shutil.which("python")
     if not py: raise RuntimeError("Python is required to run Piper. Install piper-tts in the configured Python environment.")
     folder=root/"media"/"audio"/"generated"; folder.mkdir(parents=True,exist_ok=True)
     dest=folder/("dialogue_"+uuid.uuid4().hex[:10]+".wav")

@@ -13,11 +13,9 @@ A local-first video production workspace that brings together established open-s
    ```
 
 3. Double-click `scripts\\start.bat`.
-4. Optional: run `scripts\\install-ai-tools.bat` to download ComfyUI, MuseTalk, IPAdapter Plus and Piper source, and install Piper TTS, transcription and scene-analysis packages.
+4. The dashboard opens at `http://127.0.0.1:8765`. Use **Setup center** inside the app to install the Norwegian Piper voice and MuseTalk locally. Setup progress and logs stay inside the app; no external setup page or separate installer window is opened.
 
-The dashboard opens at `http://127.0.0.1:8765`. No pip packages or API keys are required for the project manager. Install FFmpeg separately if you want automatic media metadata.
-
-If the source tools were not downloaded during clone, run `scripts\\setup-tools.bat`. To start the dashboard without repeating submodule setup, use `scripts\\start-workspace.bat`.
+The workspace itself does not require an account or login. It runs as a local service bound to `127.0.0.1`. For the full video pipeline, install Git, Python 3.10/3.11 and FFmpeg as described in the setup center. ComfyUI and its video workflow/models remain a separate prerequisite.
 
 ## Included upstream source repositories
 
@@ -40,6 +38,10 @@ Run `git submodule update --init --recursive` to populate the folders after a no
 - Connects to the local ComfyUI API to submit imported workflows, check jobs and copy generated outputs into the project.
 - Runs a saved shot list through ComfyUI scene generation, Piper dialogue, MuseTalk lip-sync when configured (or audio muxing), and FFmpeg export using the `render_episode` tool.
 - Shows tool availability and opens installed upstream applications or their source folders.
+
+## In-app local setup
+
+The Setup Center installs Piper TTS and a Norwegian Bokmål voice, runs a real speech-generation smoke test, and can prepare MuseTalk in an isolated Python 3.10 environment with its upstream model downloader. It stores detected paths in local settings and reports progress/errors inside the app. MuseTalk's Windows/PyTorch/MMCV dependency chain is hardware- and Python-sensitive; setup reports a compatibility failure rather than falsely marking it ready. Model downloads can be several gigabytes.
 
 ## AI Director and character continuity
 

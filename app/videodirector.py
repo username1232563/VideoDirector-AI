@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 import agent
+import setup_manager
 
 ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
 RESOURCE_ROOT = Path(getattr(sys, "_MEIPASS", ROOT))
@@ -107,6 +108,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"settings":agent.get_settings(),"ollama":agent.ollama_models()}); return
         if u.path=="/api/models":
             self.send_json(agent.ollama_models()); return
+        if u.path=="/api/setup/status":
+            self.send_json(setup_manager.snapshot()); return
         if u.path.startswith("/api/projects/"):
             pid=u.path.split("/")[-1]
             try:
@@ -179,12 +182,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=="/api/settings":
                 body=json.loads(self.read_body() or b"{}")
                 self.send_json({"settings":agent.save_settings(body)}); return
-            if u.path=="/api/tools/install":
-                script=ROOT/"scripts"/"install-ai-tools.bat"
-                if not script.is_file(): self.send_json({"error":"Installer script is missing"},404); return
-                if os.name=="nt": subprocess.Popen(["cmd","/c",str(script)],cwd=str(ROOT))
-                else: self.send_json({"error":"The optional installer currently targets Windows."},501); return
-                self.send_json({"ok":True,"message":"The optional AI tools installer was opened in a separate terminal."}); return
+            if u.path=="/api/setup/start":
+                body=json.loads(self.read_body() or b"{}")
+                self.send_json(setup_manager.start(body.get("target","all"))); return
             if u.path.startswith("/api/tools/") and u.path.endswith("/launch"):
                 key=u.path.split("/")[-2]; self.send_json(launch_tool(key)); return
             self.send_json({"error":"Not found"},404)

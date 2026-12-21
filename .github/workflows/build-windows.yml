@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Validate Python source
-        run: python -m py_compile app/videodirector.py app/agent.py
+        run: python -m py_compile app/videodirector.py app/agent.py app/setup_manager.py
       - name: Run production adapter tests
         shell: pwsh
         run: |
