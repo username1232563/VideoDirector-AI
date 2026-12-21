@@ -13,6 +13,7 @@ A local-first video production workspace that brings together established open-s
    ```
 
 3. Double-click `scripts\\start.bat`.
+4. Optional: run `scripts\\install-ai-tools.bat` to download ComfyUI and MuseTalk source and install local transcription/scene-analysis packages.
 
 The dashboard opens at `http://127.0.0.1:8765`. No pip packages or API keys are required for the project manager. Install FFmpeg separately if you want automatic media metadata.
 
