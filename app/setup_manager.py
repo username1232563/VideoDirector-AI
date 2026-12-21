@@ -34,7 +34,18 @@ def _log(message: str) -> None:
 
 def snapshot() -> dict:
     with STATE_LOCK:
-        return json.loads(json.dumps(STATE))
+        result = json.loads(json.dumps(STATE))
+    settings = agent.get_settings()
+    piper_model = Path(settings.get("piper_model_path", "")) if settings.get("piper_model_path") else None
+    piper_python = Path(settings.get("piper_python_path", "")) if settings.get("piper_python_path") else None
+    muse_root = Path(settings.get("musetalk_dir", "")) if settings.get("musetalk_dir") else None
+    result["detected"] = {
+        "piper": bool(piper_model and piper_model.is_file() and piper_python and piper_python.is_file()),
+        "musetalk": bool(muse_root and (muse_root / "scripts" / "inference.py").is_file()
+                         and settings.get("musetalk_python") and Path(settings["musetalk_python"]).is_file()
+                         and settings.get("musetalk_unet") and Path(settings["musetalk_unet"]).is_file())
+    }
+    return result
 
 
 def _run(command, *, cwd=None, env=None, label="Running command", timeout=None):
@@ -104,17 +115,22 @@ def _install_piper():
         STATE["step"] = "Installing Norwegian Piper voice"
         STATE["progress"] = 5
     python = _python_launcher("3.11")
-    _run(python + ["-m", "pip", "install", "--upgrade", "piper-tts"], label="Installing Piper TTS", timeout=1800)
+    piper_venv = DATA / "venvs" / "piper"
+    piper_python = piper_venv / "Scripts" / "python.exe" if os.name == "nt" else piper_venv / "bin" / "python"
+    if not piper_python.is_file():
+        _run(python + ["-m", "venv", str(piper_venv)], label="Creating isolated Piper environment", timeout=300)
+    _run([str(piper_python), "-m", "pip", "install", "--upgrade", "pip", "piper-tts"], label="Installing Piper TTS", timeout=1800)
     voice_dir = DATA / "models" / "piper" / "nb_NO-vox-medium"
     for filename in PIPER_FILES:
         _download(PIPER_REPO + "/" + filename, voice_dir / filename, filename)
     settings = agent.get_settings()
     settings["piper_model_path"] = str(voice_dir / PIPER_FILES[0])
+    settings["piper_python_path"] = str(piper_python)
     agent.save_settings(settings)
     # A real synthesis smoke test proves the runtime, model and config work together.
     test_wav = DATA / "setup-tests" / "piper-smoke-test.wav"
     test_wav.parent.mkdir(parents=True, exist_ok=True)
-    _run(python + ["-m", "piper", "-m", str(voice_dir / PIPER_FILES[0]),
+    _run([str(piper_python), "-m", "piper", "-m", str(voice_dir / PIPER_FILES[0]),
                    "-f", str(test_wav), "--", "Dette er en test av den norske stemmen."],
          label="Testing Norwegian Piper voice", timeout=300)
     if not test_wav.is_file() or test_wav.stat().st_size < 1000:
@@ -135,7 +151,7 @@ def _install_musetalk():
     if not git:
         raise RuntimeError("Git is required for MuseTalk. Install Git for Windows and retry.")
     py = _python_launcher("3.10")
-    root = APP_ROOT / "tools" / "optional" / "MuseTalk"
+    root = DATA / "tools" / "MuseTalk"
     root.parent.mkdir(parents=True, exist_ok=True)
     if not (root / "scripts" / "inference.py").is_file():
         if root.exists():
