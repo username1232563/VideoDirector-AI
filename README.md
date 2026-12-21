@@ -13,7 +13,7 @@ A local-first video production workspace that brings together established open-s
    ```
 
 3. Double-click `scripts\\start.bat`.
-4. Optional: run `scripts\\install-ai-tools.bat` to download ComfyUI and MuseTalk source and install local transcription/scene-analysis packages.
+4. Optional: run `scripts\\install-ai-tools.bat` to download ComfyUI, MuseTalk, IPAdapter Plus and Piper source, and install local transcription/scene-analysis packages.
 
 The dashboard opens at `http://127.0.0.1:8765`. No pip packages or API keys are required for the project manager. Install FFmpeg separately if you want automatic media metadata.
 
@@ -50,7 +50,7 @@ Project character profiles keep fixed visual identity details, reference image I
 
 OpenCut, OpenDub, VoiceStudio, LTX Desktop and MuseTalk remain separate upstream applications with their own dependencies and project formats. OpenCut/OpenDub/VoiceStudio/LTX are currently launched through documented handoffs; MuseTalk requires its own environment and model weights and is not yet an automatic end-to-end adapter. ComfyUI API workflow submission is integrated, but a suitable API-format workflow and its custom nodes/models must already be installed.
 
-See [docs/AI_TOOLS.md](docs/AI_TOOLS.md), [UPSTREAM.md](UPSTREAM.md), [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md), and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+See [docs/AI_TOOLS.md](docs/AI_TOOLS.md), [docs/CHARACTER_VOICE_VIDEO_PIPELINE.md](docs/CHARACTER_VOICE_VIDEO_PIPELINE.md), [UPSTREAM.md](UPSTREAM.md), [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md), and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 See [UPSTREAM.md](UPSTREAM.md), [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md), and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
