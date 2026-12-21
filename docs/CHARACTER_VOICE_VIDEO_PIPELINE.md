@@ -12,9 +12,9 @@ Keep every upstream repository untouched. VideoDirector owns the orchestration, 
 | Character memory | VideoDirector character bible | Fixed identity, reference media IDs, voice notes | Existing |
 | Character-conditioned generation | ComfyUI + IPAdapter Plus custom node | Feed one or more approved reference images into a ComfyUI graph | Candidate adapter; workflow must be supplied and tested |
 | Identity-preserving video research | PKU-YuanGroup/ConsisID | Research option for identity-preserving text-to-video | Experimental standalone option; not wired in |
-| Voice generation | OHF-Voice/Piper | Local TTS, including Norwegian voice models | Source candidate; CLI adapter still required |
-| Lip-sync | TMElyralab/MuseTalk | Drive mouth movement from a rendered clip and generated speech | Source already downloaded by optional installer; CLI adapter still required |
-| Editing/export | FFmpeg | Assemble shots, audio, subtitles and export MP4 | Existing basic tools; episode assembly pipeline still required |
+| Voice generation | OHF-Voice/Piper | Local TTS, including Norwegian voice models | CLI adapter implemented; runtime and voice model must be configured |
+| Lip-sync | TMElyralab/MuseTalk | Drive mouth movement from a rendered clip and generated speech | v1.5 inference adapter implemented; separate environment and weights must be configured |
+| Editing/export | FFmpeg | Assemble shots, audio, subtitles and export MP4 | Ordered clip assembly and dialogue audio muxing implemented; richer timeline/mix controls remain |
 
 ## External repositories
 
@@ -54,13 +54,13 @@ The adapter must resolve character IDs to project-owned reference files, upload 
 6. Piper creates one dialogue audio file per speaker line using the selected installed Norwegian (or other language) voice model. Store voice/model IDs in the project so the same voice is reused.
 7. MuseTalk receives the generated clip plus its corresponding dialogue audio, and returns a lip-synced clip.
 8. FFmpeg assembles the approved scenes in order, mixes dialogue and background audio, creates subtitles and exports an MP4.
-9. A validation pass checks missing scenes, missing audio, durations, file existence and export success. Failed stages remain retryable; original media is never overwritten.
+9. The current adapters can generate a voice line, lip-sync a video/audio pair and assemble ordered clips. A full resumable orchestrator that automatically executes every scene from the shot list is still a separate implementation task. Original media is never overwritten.
 
 ## Important limitations
 
 - Reference conditioning improves identity consistency but cannot guarantee pixel-identical characters across all shots. For stylized/animated characters, face-only identity models may not preserve the full body, costume or art style.
 - ConsisID is not yet integrated and should not be advertised as a working feature until a compatible, tested adapter and model setup exist.
-- Piper and MuseTalk are not yet callable through VideoDirector's tool registry. Downloading their source does not make them operational.
+- Piper and MuseTalk are now callable through VideoDirector's tool registry when their runtimes, paths and model files are configured. Downloading source alone does not make them operational.
 - A ComfyUI workflow is not universal. It must match the installed base model, node versions, model weights and reference-conditioning method.
 - A single RTX 4060-class computer may need lower resolutions, shorter shots, quantized models or CPU fallback. A workflow can be technically integrated but still too slow or memory-heavy for a particular machine.
 
