@@ -500,6 +500,134 @@ def _assemble_episode(args):
     return {"export":record,"message":"Episode assembled in the supplied order. Original clips and audio were not changed."}
 
 
+
+def _mux_audio_to_video(args):
+    root,data,video_item,video_source=_get_project_media(args["project_id"],args["video_media_id"])
+    audio_root,audio_data,audio_item,audio_source=_get_project_media(args["project_id"],args["audio_media_id"])
+    ffmpeg=shutil.which("ffmpeg")
+    if not ffmpeg: raise RuntimeError("FFmpeg is required to attach dialogue audio.")
+    dest=root/"media"/"generated"/("dialogue_video_"+uuid.uuid4().hex[:10]+".mp4")
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    proc=subprocess.run([ffmpeg,"-y","-i",str(video_source),"-i",str(audio_source),"-map","0:v:0","-map","1:a:0","-c:v","copy","-af","apad","-c:a","aac","-b:a","192k","-shortest","-movflags","+faststart",str(dest)],capture_output=True,text=True,timeout=7200)
+    if proc.returncode or not dest.is_file() or dest.stat().st_size<1000:
+        dest.unlink(missing_ok=True)
+        raise RuntimeError("Could not attach dialogue audio to the generated scene. "+(proc.stderr or "")[-900:])
+    return _register_output(root,data,dest,"video-with-dialogue-audio")
+
+def _render_episode(args):
+    root,data=_project(args["project_id"])
+    shot_path=root/"scripts"/"shotlist.json"
+    shotlist=_read(shot_path,None)
+    if not shotlist or not shotlist.get("scenes"): raise RuntimeError("This project has no saved shot list. Ask Qwen to create and save the episode scenes first.")
+    workflow_name=Path(str(args.get("workflow_name",""))).name
+    if not workflow_name.lower().endswith(".json"): workflow_name += ".json"
+    workflow_path=(root/"workflows"/workflow_name).resolve()
+    if root not in workflow_path.parents or not workflow_path.is_file(): raise RuntimeError("Import a ComfyUI API-format video-generation workflow into this project first.")
+    settings=get_settings()
+    _configured_file(settings,"piper_model_path","Piper voice model",".onnx")
+    _comfyui_status({})
+    max_wait=int(args.get("max_wait_minutes",180))
+    if max_wait<1 or max_wait>360: raise ValueError("max_wait_minutes must be between 1 and 360.")
+    characters=_read(root/"characters.json",[])
+    by_name={c.get("name","").casefold():c for c in characters}
+    try:
+        graph=json.loads(workflow_path.read_text(encoding="utf-8"))
+        graph=graph.get("prompt",graph)
+    except Exception as e: raise RuntimeError("Could not read the selected ComfyUI workflow: "+str(e)[:250])
+    if not isinstance(graph,dict): raise RuntimeError("The selected workflow is not a ComfyUI API graph.")
+    image_nodes=[str(k) for k,v in graph.items() if isinstance(v,dict) and v.get("class_type")=="LoadImage" and isinstance(v.get("inputs"),dict) and "image" in v["inputs"]]
+    run_id=uuid.uuid4().hex[:12]
+    manifest={"run_id":run_id,"status":"running","workflow":workflow_name,"scenes":[],"started_at":_now()}
+    manifest_path=root/"production.json"
+    def save_manifest():
+        manifest["updated_at"]=_now()
+        manifest_path.write_text(json.dumps(manifest,indent=2,ensure_ascii=False),encoding="utf-8")
+    save_manifest()
+    final_ids=[]
+    try:
+        for index,scene in enumerate(shotlist["scenes"],1):
+            names=scene.get("characters",[])
+            profiles=[]
+            for name in names:
+                profile=by_name.get(str(name).casefold())
+                if not profile: raise RuntimeError("Scene "+str(index)+" references a missing character profile: "+str(name))
+                refs=profile.get("reference_media_ids",[])
+                if not refs: raise RuntimeError("Character "+str(name)+" has no reference image. Import a reference image and add its media ID to the character profile.")
+                profiles.append(profile)
+            if len(profiles)!=len(image_nodes):
+                raise RuntimeError("Scene "+str(index)+" has "+str(len(profiles))+" character(s), but the workflow has "+str(len(image_nodes))+" LoadImage reference node(s). Use a workflow with exactly one connected reference-image input per character.")
+            prompt_parts=["Create one video shot for this episode. Preserve character identities from their reference images."]
+            for profile in profiles:
+                prompt_parts.append("CHARACTER "+profile.get("name","")+": "+profile.get("fixed_identity",profile.get("visual_description","")))
+            prompt_parts += [
+                "EVENT: "+str(scene.get("event","")),
+                "LOCATION: "+str(scene.get("location","")),
+                "OUTFIT CHANGES: "+str(scene.get("outfit_changes","")),
+                "ACTION: "+str(scene.get("action","")),
+                "CAMERA: "+str(scene.get("camera_notes","")),
+                "SCENE TITLE: "+str(scene.get("title",""))
+            ]
+            overrides={}
+            for profile,node_id in zip(profiles,image_nodes):
+                ref_id=profile["reference_media_ids"][0]
+                uploaded=_upload_reference_to_comfyui({"project_id":args["project_id"],"media_id":ref_id})
+                overrides[node_id]={"image":uploaded["name"]}
+            submitted=_submit_comfyui_workflow({
+                "project_id":args["project_id"],"workflow_name":workflow_name,
+                "prompt":"\n".join(prompt_parts),
+                "negative_prompt":"different character identity, face drift, extra characters, deformed face, inconsistent costume",
+                "seed":index,"overrides":overrides
+            })
+            prompt_id=submitted["prompt_id"]
+            deadline=time.monotonic()+max_wait*60
+            completed=False
+            while time.monotonic()<deadline:
+                history=_comfyui_request("/history/"+prompt_id,timeout=30)
+                job=history.get(prompt_id)
+                if job:
+                    status=job.get("status",{})
+                    if status.get("status_str")=="error":
+                        raise RuntimeError("ComfyUI generation failed for scene "+str(index)+": "+json.dumps(status)[:700])
+                    if status.get("completed") or status.get("status_str")=="success" or job.get("outputs"):
+                        completed=True
+                        break
+                time.sleep(5)
+            if not completed: raise RuntimeError("Timed out waiting for ComfyUI scene "+str(index)+". Job ID: "+prompt_id)
+            downloaded=_get_comfyui_job({"project_id":args["project_id"],"prompt_id":prompt_id})
+            video_record=next((x for x in downloaded.get("outputs",[]) if x.get("id") and Path(x.get("name","")).suffix.lower() in {".mp4",".mov",".mkv",".webm"}),None)
+            if not video_record: raise RuntimeError("ComfyUI completed scene "+str(index)+" but the workflow did not produce a video file. Use a video-output workflow, not an image-only workflow.")
+            scene_clip=video_record
+            dialogue=str(scene.get("dialogue","")).strip()
+            audio_record=None
+            if dialogue:
+                generated=_generate_voice_line({"project_id":args["project_id"],"text":dialogue})
+                audio_record=generated["audio"]
+                muse_keys=("musetalk_dir","musetalk_python","musetalk_unet","musetalk_unet_config","musetalk_whisper_dir")
+                muse_ready=all(bool(settings.get(k)) and Path(settings[k]).exists() for k in muse_keys)
+                if muse_ready:
+                    synced=_lip_sync_with_musetalk({"project_id":args["project_id"],"video_media_id":scene_clip["id"],"audio_media_id":audio_record["id"]})
+                    scene_clip=synced["video"]
+                else:
+                    muxed=_mux_audio_to_video({"project_id":args["project_id"],"video_media_id":scene_clip["id"],"audio_media_id":audio_record["id"]})
+                    scene_clip=muxed
+            final_ids.append(scene_clip["id"])
+            manifest["scenes"].append({
+                "scene_number":index,"title":scene.get("title",""),"comfyui_prompt_id":prompt_id,
+                "video_media_id":video_record["id"],"audio_media_id":audio_record.get("id") if audio_record else None,
+                "final_scene_media_id":scene_clip["id"],"status":"completed",
+                "lip_sync":"completed" if dialogue and all(bool(settings.get(k)) for k in ("musetalk_dir","musetalk_python","musetalk_unet","musetalk_unet_config","musetalk_whisper_dir")) else "not-configured" if dialogue else "not-needed"
+            })
+            save_manifest()
+        exported=_assemble_episode({"project_id":args["project_id"],"video_media_ids":final_ids})
+        manifest["status"]="completed"; manifest["export_media_id"]=exported["export"]["id"]; manifest["export_path"]=exported["export"]["relative_path"]
+        save_manifest()
+        return {"status":"completed","run_id":run_id,"scene_count":len(final_ids),"export":exported["export"],"manifest":"production.json","message":"The episode was generated, voiced, lip-synced where configured, and assembled. Review the export before publishing."}
+    except Exception as e:
+        manifest["status"]="failed"; manifest["error"]=str(e)[:1200]
+        save_manifest()
+        raise
+
+
 def _tool_status_call(_args):
     return {"tools":_tool_status()}
 
@@ -612,12 +740,13 @@ TOOL_DEFS=[
  {"type":"function","function":{"name":"get_comfyui_job","description":"Check a local ComfyUI job and copy finished image/video/audio outputs into the project.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"prompt_id":{"type":"string"}},"required":["project_id","prompt_id"]}}},
  {"type":"function","function":{"name":"generate_voice_line","description":"Generate one local dialogue WAV file using the configured Piper voice model. This is ordinary TTS, not voice cloning.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"text":{"type":"string"}},"required":["project_id","text"]}}},
  {"type":"function","function":{"name":"musetalk_lip_sync","description":"Run the configured local MuseTalk v1.5 inference environment on one imported video and one imported dialogue audio file, then save the lip-synced MP4 into the project.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"video_media_id":{"type":"string"},"audio_media_id":{"type":"string"}},"required":["project_id","video_media_id","audio_media_id"]}}},
+ {"type":"function","function":{"name":"render_episode","description":"Run the saved episode shot list through ComfyUI video generation, Piper dialogue, MuseTalk lip-sync when configured (otherwise audio muxing), and FFmpeg episode export. Requires one character reference image per character and a video-output API workflow with one connected LoadImage node per character.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"workflow_name":{"type":"string"},"max_wait_minutes":{"type":"integer"}},"required":["project_id","workflow_name"]}}},
  {"type":"function","function":{"name":"assemble_episode","description":"Assemble imported video clips in the supplied order into a final MP4 with FFmpeg. Optionally supply one dialogue audio file per clip in the same order.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"video_media_ids":{"type":"array","items":{"type":"string"}},"audio_media_ids":{"type":"array","items":{"type":"string"}}},"required":["project_id","video_media_ids"]}}},
  {"type":"function","function":{"name":"open_tool","description":"Open one of the installed editor, dubbing, voice or generation tools. This only opens a configured app or source folder; it does not silently install software.","parameters":{"type":"object","properties":{"tool_id":{"type":"string","enum":["opencut","opencut-classic","opendub","voicestudio","ltx-desktop","comfyui","musetalk"]}},"required":["tool_id"]}}}
 ]
 FUNCTIONS={"list_projects":_project_list,"get_project_details":_project_details,"get_tool_status":_tool_status_call,
            "inspect_media":_probe_media,"extract_audio":_extract_audio,"transcribe_media":_transcribe,
-           "detect_scenes":_detect_scenes,"open_tool":_open_tool,"list_characters":_list_characters,"create_character_profile":_create_character,"save_shot_list":_save_shot_list,"extract_frame":_extract_frame,"create_contact_sheet":_create_contact_sheet,"create_proxy":_create_proxy,"trim_clip":_trim_clip,"normalize_audio":_normalize_audio,"comfyui_status":_comfyui_status,"list_comfyui_workflows":_list_comfyui_workflows,"upload_reference_to_comfyui":_upload_reference_to_comfyui,"submit_comfyui_workflow":_submit_comfyui_workflow,"get_comfyui_job":_get_comfyui_job,"generate_voice_line":_generate_voice_line,"musetalk_lip_sync":_lip_sync_with_musetalk,"assemble_episode":_assemble_episode}
+           "detect_scenes":_detect_scenes,"open_tool":_open_tool,"list_characters":_list_characters,"create_character_profile":_create_character,"save_shot_list":_save_shot_list,"extract_frame":_extract_frame,"create_contact_sheet":_create_contact_sheet,"create_proxy":_create_proxy,"trim_clip":_trim_clip,"normalize_audio":_normalize_audio,"comfyui_status":_comfyui_status,"list_comfyui_workflows":_list_comfyui_workflows,"upload_reference_to_comfyui":_upload_reference_to_comfyui,"submit_comfyui_workflow":_submit_comfyui_workflow,"get_comfyui_job":_get_comfyui_job,"generate_voice_line":_generate_voice_line,"musetalk_lip_sync":_lip_sync_with_musetalk,"assemble_episode":_assemble_episode,"render_episode":_render_episode}
 
 def _call_ollama(messages, model, url):
     payload={"model":model,"messages":messages,"tools":TOOL_DEFS,"stream":False,"options":{"temperature":0.25}}
