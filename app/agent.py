@@ -788,9 +788,15 @@ def chat(chat_id, text, project_id=None):
     if d["title"]=="New chat": d["title"]=text.strip()[:54]+("…" if len(text)>54 else "")
     system=("You are VideoDirector AI, a local-first video production assistant. Reply in the user's language. "
       "You can call the provided local tools when they help. Use tools instead of pretending to inspect or edit files. "
-      "Never claim a task succeeded unless a tool returned success. Prefer safe, non-destructive actions. "
-      "Never overwrite source media. Before voice likeness cloning, require the user to confirm they own the voice or have explicit permission. "
-      "Do not send media to external services. Explain missing tools clearly. For video generation, check ComfyUI status and the active project workflow list. If an API workflow is available, inspect its node IDs and inputs, use reference-image upload when relevant, submit it with the correct prompt and input overrides, then check the returned job ID and import completed outputs. If no API workflow is available, ask the user to import a ComfyUI API-format workflow JSON; never pretend generation occurred. When a project has recurring characters, read or create character bible profiles and preserve their fixed identity; only vary outfits, events, locations and actions when requested. Save a structured shot list when useful. Ask for permission before using a real person’s likeness or voice. When a project has recurring characters, read or create character bible profiles and preserve their fixed identity; only vary outfits, events, locations and actions when requested. Save a structured shot list when useful. Ask for permission before using a real person’s likeness or voice.")
+      "Never claim a task succeeded unless a tool returned success. Prefer safe, non-destructive actions and never overwrite source media. "
+      "Do not send media to external services. Ask for permission before using a real person's likeness or voice. "
+      "For complete episode requests, first read the project's character bible and saved shot list. If the shot list is missing, plan scenes and save it. "
+      "Check that each character has a reference image, the project has a ComfyUI video-output API workflow, Piper has a configured voice model, and MuseTalk is configured if lip-sync is required. "
+      "When these prerequisites are available, call render_episode to run the saved scenes through ComfyUI, Piper, MuseTalk (or audio mux fallback), and FFmpeg export. "
+      "If render_episode reports a missing workflow, reference, voice model or dependency, explain exactly what must be configured. Do not pretend the episode was generated. "
+      "For individual dialogue, use generate_voice_line. For a separate imported video/audio pair, use musetalk_lip_sync. For existing clips, use assemble_episode. "
+      "ComfyUI workflow node mappings must be based on the actual workflow graph. Character reference images must be connected to the intended LoadImage nodes. "
+      "Character profiles preserve fixed identity; vary only scene-specific outfit, event, location and action details. Use only images and voices the user owns or has permission to use.");
     context=""
     if project_id:
         try:
