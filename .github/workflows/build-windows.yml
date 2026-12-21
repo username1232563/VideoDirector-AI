@@ -3,6 +3,8 @@ name: Build Windows EXE
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - "v*"
 
@@ -21,6 +23,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Validate Python source
+        run: python -m py_compile app/videodirector.py app/agent.py
       - name: Install PyInstaller
         run: python -m pip install --upgrade pyinstaller
       - name: Build standalone EXE
@@ -35,6 +39,7 @@ jobs:
           Copy-Item dist/VideoDirectorAI.exe release/VideoDirectorAI/
           Copy-Item README.md,UPSTREAM.md,INTEGRATION_PLAN.md release/VideoDirectorAI/
           Copy-Item docs release/VideoDirectorAI/docs -Recurse
+          Copy-Item scripts release/VideoDirectorAI/scripts -Recurse
           Copy-Item tools/* release/VideoDirectorAI/tools -Recurse
           Compress-Archive -Path release/VideoDirectorAI -DestinationPath VideoDirectorAI-Windows.zip -Force
       - name: Upload downloadable build
