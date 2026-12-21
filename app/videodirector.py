@@ -74,7 +74,8 @@ def inspect_media(path):
     except Exception as e: return {"metadata_status":"probe-failed","detail":str(e)[:300]}
 
 def launch_tool(key):
-    if key not in TOOLS: raise ValueError("Unknown tool")
+    if key not in TOOLS:
+        return agent.FUNCTIONS["open_tool"]({"tool_id":key})
     name,path,role=TOOLS[key]
     configured=os.environ.get("VD_LAUNCH_"+key.upper().replace("-","_"))
     if configured:
@@ -168,6 +169,12 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=="/api/settings":
                 body=json.loads(self.read_body() or b"{}")
                 self.send_json({"settings":agent.save_settings(body)}); return
+            if u.path=="/api/tools/install":
+                script=ROOT/"scripts"/"install-ai-tools.bat"
+                if not script.is_file(): self.send_json({"error":"Installer script is missing"},404); return
+                if os.name=="nt": subprocess.Popen(["cmd","/c",str(script)],cwd=str(ROOT))
+                else: self.send_json({"error":"The optional installer currently targets Windows."},501); return
+                self.send_json({"ok":True,"message":"The optional AI tools installer was opened in a separate terminal."}); return
             if u.path.startswith("/api/tools/") and u.path.endswith("/launch"):
                 key=u.path.split("/")[-2]; self.send_json(launch_tool(key)); return
             self.send_json({"error":"Not found"},404)
