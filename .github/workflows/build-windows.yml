@@ -34,12 +34,12 @@ jobs:
           if (Test-Path 'tests') { python -m unittest discover -s tests -v } else { Write-Host 'No tests folder on this ref yet.' }
       - name: Check dashboard JavaScript
         run: python scripts/check-ui.py
-      - name: Install PyInstaller
-        run: python -m pip install --upgrade pyinstaller
+      - name: Install desktop window and EXE build dependencies
+        run: python -m pip install --upgrade pyinstaller pywebview
       - name: Build standalone EXE
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name VideoDirectorAI --add-data "app/index.html;app" app/videodirector.py
+          pyinstaller --noconfirm --clean --onefile --windowed --name VideoDirectorAI --collect-all webview --hidden-import webview.platforms.edgechromium --add-data "app/index.html;app" app/videodirector.py
           if (!(Test-Path "dist/VideoDirectorAI.exe")) { throw "EXE was not created" }
       - name: Package app and upstream source
         shell: pwsh
