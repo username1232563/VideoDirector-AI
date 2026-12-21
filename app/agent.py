@@ -155,6 +155,85 @@ def _save_shot_list(args):
     return {"saved_to":"scripts/shotlist.json","scene_count":len(clean),"shot_list":result}
 
 
+
+def _get_project_media(project_id, media_id):
+    root,data=_project(project_id)
+    item=next((x for x in data.get("media",[]) if x.get("id")==media_id),None)
+    if not item: raise ValueError("Media item not found.")
+    source=(root/item["relative_path"]).resolve()
+    if root not in source.parents or not source.is_file(): raise ValueError("Media path is invalid.")
+    return root,data,item,source
+
+def _register_output(root,data,path,label):
+    record={"id":uuid.uuid4().hex[:10],"name":path.name,"relative_path":str(path.relative_to(root)).replace("\\","/"),
+      "size_bytes":path.stat().st_size,"added_at":_now(),"metadata_status":label}
+    data.setdefault("media",[]).append(record); data["updated_at"]=_now()
+    (root/"project.json").write_text(json.dumps(data,indent=2,ensure_ascii=False),encoding="utf-8")
+    return record
+
+def _extract_frame(args):
+    root,data,item,source=_get_project_media(args["project_id"],args["media_id"])
+    ffmpeg=shutil.which("ffmpeg")
+    if not ffmpeg: raise RuntimeError("FFmpeg is not installed.")
+    timestamp=float(args.get("timestamp_seconds",0))
+    if timestamp<0 or timestamp>86400: raise ValueError("Timestamp must be between 0 and 86400 seconds.")
+    folder=root/"references"; folder.mkdir(parents=True,exist_ok=True)
+    dest=folder/(Path(item["name"]).stem+"_frame_"+str(int(timestamp*1000))+".jpg")
+    if dest.exists(): dest=dest.with_name(dest.stem+"_"+uuid.uuid4().hex[:5]+".jpg")
+    proc=subprocess.run([ffmpeg,"-y","-ss",str(timestamp),"-i",str(source),"-frames:v","1","-q:v","2",str(dest)],capture_output=True,text=True,timeout=180)
+    if proc.returncode or not dest.exists(): raise RuntimeError((proc.stderr or "Could not extract frame.")[-700:])
+    return {"frame":_register_output(root,data,dest,"reference-frame"),"message":"Frame saved as a new reference image."}
+
+def _create_contact_sheet(args):
+    root,data,item,source=_get_project_media(args["project_id"],args["media_id"])
+    ffmpeg=shutil.which("ffmpeg")
+    if not ffmpeg: raise RuntimeError("FFmpeg is not installed.")
+    interval=float(args.get("interval_seconds",4))
+    if interval<1 or interval>120: raise ValueError("Interval must be between 1 and 120 seconds.")
+    folder=root/"references"; folder.mkdir(parents=True,exist_ok=True)
+    dest=folder/(Path(item["name"]).stem+"_contact_sheet.jpg")
+    if dest.exists(): dest=dest.with_name(dest.stem+"_"+uuid.uuid4().hex[:5]+".jpg")
+    vf=f"fps=1/{interval},scale=320:-2,tile=4x4"
+    proc=subprocess.run([ffmpeg,"-y","-i",str(source),"-vf",vf,"-frames:v","1","-q:v","3",str(dest)],capture_output=True,text=True,timeout=900)
+    if proc.returncode or not dest.exists(): raise RuntimeError((proc.stderr or "Could not create contact sheet.")[-700:])
+    return {"contact_sheet":_register_output(root,data,dest,"contact-sheet"),"message":"Contact sheet saved as a reference image."}
+
+def _create_proxy(args):
+    root,data,item,source=_get_project_media(args["project_id"],args["media_id"])
+    ffmpeg=shutil.which("ffmpeg")
+    if not ffmpeg: raise RuntimeError("FFmpeg is not installed.")
+    folder=root/"media"/"generated"; folder.mkdir(parents=True,exist_ok=True)
+    dest=folder/(Path(item["name"]).stem+"_proxy.mp4")
+    if dest.exists(): dest=dest.with_name(dest.stem+"_"+uuid.uuid4().hex[:5]+".mp4")
+    vf="scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2"
+    proc=subprocess.run([ffmpeg,"-y","-i",str(source),"-map","0:v:0","-map","0:a?","-vf",vf,"-c:v","libx264","-preset","veryfast","-crf","26","-c:a","aac","-b:a","128k","-movflags","+faststart",str(dest)],capture_output=True,text=True,timeout=7200)
+    if proc.returncode or not dest.exists(): raise RuntimeError((proc.stderr or "Could not create proxy.")[-900:])
+    return {"proxy":_register_output(root,data,dest,"proxy-video"),"message":"A lower-resolution editing proxy was created. Original footage was not changed."}
+
+def _trim_clip(args):
+    root,data,item,source=_get_project_media(args["project_id"],args["media_id"])
+    ffmpeg=shutil.which("ffmpeg")
+    if not ffmpeg: raise RuntimeError("FFmpeg is not installed.")
+    start=float(args.get("start_seconds",0)); duration=float(args.get("duration_seconds",0))
+    if start<0 or duration<0.5 or duration>3600 or start>86400: raise ValueError("Use a start time >= 0 and a duration between 0.5 and 3600 seconds.")
+    folder=root/"media"/"generated"; folder.mkdir(parents=True,exist_ok=True)
+    dest=folder/(Path(item["name"]).stem+f"_trim_{int(start)}s.mp4")
+    if dest.exists(): dest=dest.with_name(dest.stem+"_"+uuid.uuid4().hex[:5]+".mp4")
+    proc=subprocess.run([ffmpeg,"-y","-ss",str(start),"-i",str(source),"-t",str(duration),"-map","0:v:0","-map","0:a?","-c:v","libx264","-preset","veryfast","-crf","21","-c:a","aac","-movflags","+faststart",str(dest)],capture_output=True,text=True,timeout=3600)
+    if proc.returncode or not dest.exists(): raise RuntimeError((proc.stderr or "Could not trim clip.")[-900:])
+    return {"clip":_register_output(root,data,dest,"trimmed-clip"),"message":"Trimmed clip saved as a new file; source media was not changed."}
+
+def _normalize_audio(args):
+    root,data,item,source=_get_project_media(args["project_id"],args["media_id"])
+    ffmpeg=shutil.which("ffmpeg")
+    if not ffmpeg: raise RuntimeError("FFmpeg is not installed.")
+    folder=root/"media"/"audio"; folder.mkdir(parents=True,exist_ok=True)
+    dest=folder/(Path(item["name"]).stem+"_normalized.wav")
+    if dest.exists(): dest=dest.with_name(dest.stem+"_"+uuid.uuid4().hex[:5]+".wav")
+    proc=subprocess.run([ffmpeg,"-y","-i",str(source),"-vn","-af","loudnorm=I=-16:TP=-1.5:LRA=11","-ar","48000","-ac","2","-c:a","pcm_s16le",str(dest)],capture_output=True,text=True,timeout=3600)
+    if proc.returncode or not dest.exists(): raise RuntimeError((proc.stderr or "Could not normalize audio.")[-900:])
+    return {"audio":_register_output(root,data,dest,"normalized-audio"),"message":"Normalized WAV audio saved as a new file."}
+
 def _comfyui_request(path, payload=None, timeout=20):
     base=get_settings()["comfyui_url"]
     data=None if payload is None else json.dumps(payload).encode("utf-8")
@@ -391,6 +470,12 @@ TOOL_DEFS=[
  {"type":"function","function":{"name":"create_character_profile","description":"Create or update a project character bible. Preserve fixed_identity between scenes; outfits and scene events can vary. For real people, only proceed when the user confirms permission to use the likeness.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"name":{"type":"string"},"visual_description":{"type":"string"},"fixed_identity":{"type":"string"},"default_outfit":{"type":"string"},"voice_notes":{"type":"string"},"reference_media_ids":{"type":"array","items":{"type":"string"}},"consent_confirmed":{"type":"boolean"}},"required":["project_id","name","visual_description","fixed_identity","consent_confirmed"]}}},
  {"type":"function","function":{"name":"save_shot_list","description":"Save a shot list for a project. Each scene can change event, location, outfit and action while preserving the fixed identity of existing character profiles.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"scenes":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"event":{"type":"string"},"location":{"type":"string"},"characters":{"type":"array","items":{"type":"string"}},"outfit_changes":{"type":"string"},"action":{"type":"string"},"dialogue":{"type":"string"},"camera_notes":{"type":"string"}},"required":["title","event","characters","action"]}}},"required":["project_id","scenes"]}}},
 
+
+ {"type":"function","function":{"name":"extract_frame","description":"Extract one frame from an imported video at a timestamp and save it as a character/reference image.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"media_id":{"type":"string"},"timestamp_seconds":{"type":"number"}},"required":["project_id","media_id","timestamp_seconds"]}}},
+ {"type":"function","function":{"name":"create_contact_sheet","description":"Create a 4 by 4 contact sheet from an imported video at a chosen interval for visual review and continuity checks.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"media_id":{"type":"string"},"interval_seconds":{"type":"number"}},"required":["project_id","media_id"]}}},
+ {"type":"function","function":{"name":"create_proxy","description":"Create a 720p editing proxy from an imported video without changing the original.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"media_id":{"type":"string"}},"required":["project_id","media_id"]}}},
+ {"type":"function","function":{"name":"trim_clip","description":"Create a new trimmed MP4 from an imported clip using start and duration seconds. Never overwrites the original.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"media_id":{"type":"string"},"start_seconds":{"type":"number"},"duration_seconds":{"type":"number"}},"required":["project_id","media_id","start_seconds","duration_seconds"]}}},
+ {"type":"function","function":{"name":"normalize_audio","description":"Create a new loudness-normalized WAV audio file from imported audio or video.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"media_id":{"type":"string"}},"required":["project_id","media_id"]}}},
  {"type":"function","function":{"name":"comfyui_status","description":"Check the local ComfyUI API and queue status.","parameters":{"type":"object","properties":{},"required":[]}}},
  {"type":"function","function":{"name":"list_comfyui_workflows","description":"List saved ComfyUI API-format workflow JSON files in the active project.","parameters":{"type":"object","properties":{"project_id":{"type":"string"}},"required":["project_id"]}}},
  {"type":"function","function":{"name":"upload_reference_to_comfyui","description":"Upload an imported project character reference image to the local ComfyUI input folder. Use only images the user owns or has permission to use.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"media_id":{"type":"string"}},"required":["project_id","media_id"]}}},
@@ -400,7 +485,7 @@ TOOL_DEFS=[
 ]
 FUNCTIONS={"list_projects":_project_list,"get_project_details":_project_details,"get_tool_status":_tool_status_call,
            "inspect_media":_probe_media,"extract_audio":_extract_audio,"transcribe_media":_transcribe,
-           "detect_scenes":_detect_scenes,"open_tool":_open_tool,"list_characters":_list_characters,"create_character_profile":_create_character,"save_shot_list":_save_shot_list,"comfyui_status":_comfyui_status,"list_comfyui_workflows":_list_comfyui_workflows,"upload_reference_to_comfyui":_upload_reference_to_comfyui,"submit_comfyui_workflow":_submit_comfyui_workflow,"get_comfyui_job":_get_comfyui_job}
+           "detect_scenes":_detect_scenes,"open_tool":_open_tool,"list_characters":_list_characters,"create_character_profile":_create_character,"save_shot_list":_save_shot_list,"extract_frame":_extract_frame,"create_contact_sheet":_create_contact_sheet,"create_proxy":_create_proxy,"trim_clip":_trim_clip,"normalize_audio":_normalize_audio,"comfyui_status":_comfyui_status,"list_comfyui_workflows":_list_comfyui_workflows,"upload_reference_to_comfyui":_upload_reference_to_comfyui,"submit_comfyui_workflow":_submit_comfyui_workflow,"get_comfyui_job":_get_comfyui_job}
 
 def _call_ollama(messages, model, url):
     payload={"model":model,"messages":messages,"tools":TOOL_DEFS,"stream":False,"options":{"temperature":0.25}}
