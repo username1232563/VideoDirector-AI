@@ -57,7 +57,9 @@ echo [6/6] Finished downloading optional tool source.
 echo.
 echo IMPORTANT:
 echo - ComfyUI needs its own Python environment, PyTorch build and model files.
-echo - MuseTalk needs its own compatible environment and model weights.\necho - IPAdapter Plus is a GPL-3.0 ComfyUI extension in maintenance-only mode.\necho - Piper source is GPL-3.0; install its runtime and a Norwegian voice model separately.
+echo - MuseTalk needs its own compatible environment and model weights.
+echo - IPAdapter Plus is a GPL-3.0 ComfyUI extension in maintenance-only mode.
+echo - Piper source is GPL-3.0; install its runtime and a Norwegian voice model separately.
 echo - Do not copy model weights into this repository or the EXE package.
 echo - Read docs\AI_TOOLS.md before configuring either tool.
 echo - Voice likeness work must only use voices and faces you own or have permission to use.
