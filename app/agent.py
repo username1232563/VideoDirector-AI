@@ -286,7 +286,7 @@ def chat(chat_id, text, project_id=None):
       "You can call the provided local tools when they help. Use tools instead of pretending to inspect or edit files. "
       "Never claim a task succeeded unless a tool returned success. Prefer safe, non-destructive actions. "
       "Never overwrite source media. Before voice likeness cloning, require the user to confirm they own the voice or have explicit permission. "
-      "Do not send media to external services. Explain missing tools clearly. For video generation, describe the required ComfyUI workflow and assets rather than inventing a finished render.")
+      "Do not send media to external services. Explain missing tools clearly. For video generation, describe the required ComfyUI workflow and assets rather than inventing a finished render. When a project has recurring characters, read or create character bible profiles and preserve their fixed identity; only vary outfits, events, locations and actions when requested. Save a structured shot list when useful. Ask for permission before using a real person’s likeness or voice.")
     context=""
     if project_id:
         try:
