@@ -107,5 +107,48 @@ class ProductionToolTests(unittest.TestCase):
         self.assertEqual(list(repo.glob("vd_job_*")), [])
 
 
+
+    def test_render_episode_orchestrates_video_voice_and_export(self):
+        image = self.root / "references" / "nova.png"
+        image.write_bytes(b"image")
+        self.media.append({"id": "img1", "name": "nova.png", "relative_path": "references/nova.png", "size_bytes": 5})
+        (self.root / "project.json").write_text(json.dumps({"id": self.project_id, "name": "Test", "media": self.media}), encoding="utf-8")
+        (self.root / "characters.json").write_text(json.dumps([{
+            "id": "nova-id", "name": "Nova", "fixed_identity": "Blue hair and round glasses",
+            "visual_description": "Animated character", "reference_media_ids": ["img1"]
+        }]), encoding="utf-8")
+        (self.root / "scripts" / "shotlist.json").write_text(json.dumps({
+            "scenes": [{"title": "Party", "event": "Birthday", "location": "Rooftop",
+                        "characters": ["Nova"], "outfit_changes": "Silver jacket",
+                        "action": "waves to camera", "dialogue": "Welcome to the party!"}]
+        }), encoding="utf-8")
+        (self.root / "workflows").mkdir(exist_ok=True)
+        (self.root / "workflows" / "video.json").write_text(json.dumps({
+            "1": {"class_type": "LoadImage", "inputs": {"image": "reference.png"}}
+        }), encoding="utf-8")
+        model = self.root / "voice.onnx"
+        model.write_bytes(b"model")
+        settings = {"piper_model_path": str(model), "musetalk_dir": "", "musetalk_python": "",
+                    "musetalk_unet": "", "musetalk_unet_config": "", "musetalk_whisper_dir": ""}
+        generated_video = {"id": "generated-video", "name": "scene.mp4", "relative_path": "media/generated/scene.mp4"}
+        generated_audio = {"id": "generated-audio", "name": "voice.wav", "relative_path": "media/audio/voice.wav"}
+        final_video = {"id": "final-video", "name": "scene-with-audio.mp4", "relative_path": "media/generated/final.mp4"}
+        export = {"id": "episode-export", "name": "episode.mp4", "relative_path": "exports/episode.mp4"}
+        with patch.object(agent, "get_settings", return_value=settings), \
+             patch.object(agent, "_configured_file", return_value=model), \
+             patch.object(agent, "_comfyui_status", return_value={"online": True}), \
+             patch.object(agent, "_upload_reference_to_comfyui", return_value={"name": "nova.png"}), \
+             patch.object(agent, "_submit_comfyui_workflow", return_value={"prompt_id": "prompt-1"}), \
+             patch.object(agent, "_comfyui_request", return_value={"prompt-1": {"status": {"completed": True, "status_str": "success"}}}), \
+             patch.object(agent, "_get_comfyui_job", return_value={"outputs": [generated_video]}), \
+             patch.object(agent, "_generate_voice_line", return_value={"audio": generated_audio}), \
+             patch.object(agent, "_mux_audio_to_video", return_value=final_video), \
+             patch.object(agent, "_assemble_episode", return_value={"export": export}):
+            result = agent._render_episode({"project_id": self.project_id, "workflow_name": "video.json"})
+        self.assertEqual(result["status"], "completed")
+        manifest = json.loads((self.root / "production.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["scenes"][0]["final_scene_media_id"], "final-video")
+        self.assertEqual(manifest["export_media_id"], "episode-export")
+
 if __name__ == "__main__":
     unittest.main()
