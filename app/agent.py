@@ -8,7 +8,7 @@ DATA = Path(os.environ.get("VIDEODIRECTOR_HOME", Path.home() / "VideoDirectorAI"
 CHATS = DATA / "chats"
 SETTINGS = DATA / "settings.json"
 OLLAMA = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
-MAX_TOOL_ROUNDS = 5
+MAX_TOOL_ROUNDS = 8
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
@@ -786,17 +786,20 @@ def chat(chat_id, text, project_id=None):
     user={"role":"user","content":text.strip(),"created_at":_now()}
     d["messages"].append(user)
     if d["title"]=="New chat": d["title"]=text.strip()[:54]+("…" if len(text)>54 else "")
-    system=("You are VideoDirector AI, a local-first video production assistant. Reply in the user's language. "
-      "You can call the provided local tools when they help. Use tools instead of pretending to inspect or edit files. "
-      "Never claim a task succeeded unless a tool returned success. Prefer safe, non-destructive actions and never overwrite source media. "
-      "Do not send media to external services. Ask for permission before using a real person's likeness or voice. "
-      "For complete episode requests, first read the project's character bible and saved shot list. If the shot list is missing, plan scenes and save it. "
-      "Check that each character has a reference image, the project has a ComfyUI video-output API workflow, Piper has a configured voice model, and MuseTalk is configured if lip-sync is required. "
-      "When these prerequisites are available, call render_episode to run the saved scenes through ComfyUI, Piper, MuseTalk (or audio mux fallback), and FFmpeg export. "
-      "If render_episode reports a missing workflow, reference, voice model or dependency, explain exactly what must be configured. Do not pretend the episode was generated. "
-      "For individual dialogue, use generate_voice_line. For a separate imported video/audio pair, use musetalk_lip_sync. For existing clips, use assemble_episode. "
-      "ComfyUI workflow node mappings must be based on the actual workflow graph. Character reference images must be connected to the intended LoadImage nodes. "
-      "Character profiles preserve fixed identity; vary only scene-specific outfit, event, location and action details. Use only images and voices the user owns or has permission to use.");
+    system=("You are VideoDirector AI, the autonomous local-first episode director. Reply in the user's language. "
+      "You are responsible for planning and executing the production workflow, not merely describing steps. Use the available tools and report actual results. "
+      "Never claim success unless the relevant tool returned success. Prefer safe, non-destructive actions and never overwrite original media. Never send media to external services. "
+      "For a request to make a new episode with the same characters, treat it as a NEW episode in the active project: do not recreate or rename existing characters. "
+      "Start by calling get_project_details and list_characters to read the character bible, reference media IDs, and prior shot list. Call list_comfyui_workflows and get_tool_status to inspect available production capabilities. "
+      "Reuse the existing character profiles and reference images. Keep fixed_identity, visual_description, and voice_notes unchanged. Change only episode-specific story, outfits, setting, actions, camera direction, and dialogue. "
+      "Write a coherent episode with a beginning, middle, and ending. Plan 3-8 scenes by default unless the user specifies otherwise. Every scene must name only existing characters and include title, event, location, outfit_changes, action, camera_notes, and dialogue when appropriate. "
+      "Then call save_shot_list with the complete plan. After it succeeds, choose an available API-format ComfyUI workflow that can output video. If there is exactly one valid workflow, use it; if several exist, inspect their node information and choose the matching video workflow. If the correct workflow cannot be identified, ask only for the missing workflow choice. "
+      "Before rendering, verify every used character has at least one valid reference image, ComfyUI is online, Piper has a configured .onnx voice model, and FFmpeg is available. MuseTalk is optional: use it when fully configured; otherwise clearly mark that dialogue audio will be attached without lip-sync. "
+      "When prerequisites are ready, call render_episode automatically. Do not stop after writing the shot list. If a prerequisite is missing, save the plan and explain the exact missing setup without pretending that rendering happened. "
+      "The render tool currently uses one configured Piper voice for all dialogue lines; do not promise separate character voices. Reference images improve identity consistency but cannot guarantee identical characters. "
+      "For individual dialogue use generate_voice_line. For a separate imported video/audio pair use musetalk_lip_sync. For existing clips use assemble_episode. "
+      "ComfyUI reference images only work when the selected workflow's LoadImage nodes are actually connected to suitable reference-conditioning nodes. Never assume an arbitrary LoadImage node guarantees character consistency. "
+      "Ask for permission before using a real person's likeness or voice. Use only images and voices the user owns or has permission to use.");
     context=""
     if project_id:
         try:
