@@ -200,10 +200,20 @@ def main():
     (DATA/"chats").mkdir(parents=True,exist_ok=True)
     host=os.environ.get("VIDEODIRECTOR_HOST","127.0.0.1")
     port=int(os.environ.get("VIDEODIRECTOR_PORT","8765"))
+    server=ThreadingHTTPServer((host,port),Handler)
+    threading.Thread(target=server.serve_forever,daemon=True,name="VideoDirector-API").start()
     print(f"VideoDirector AI running at http://{host}:{port}")
     print(f"Project data: {DATA}")
     # ComfyUI is a private child process managed by this app, never a second UI.
     managed_comfyui.ensure_started()
-    ThreadingHTTPServer((host,port),Handler).serve_forever()
+    try:
+        import webview
+        webview.create_window("VideoDirector AI", f"http://{host}:{port}", width=1440, height=920, min_size=(980,680))
+        webview.start()
+    except ImportError:
+        if getattr(sys, "frozen", False):
+            raise RuntimeError("The desktop window component is missing from this build. Download the latest Windows EXE.")
+        webbrowser.open(f"http://{host}:{port}")
+        server.serve_forever()
 
 if __name__=="__main__": main()
