@@ -27,14 +27,7 @@ def read_json(path, default):
     except (OSError, json.JSONDecodeError): return default
 
 def tool_status():
-    rows=[]
-    for key,(name,path,role) in TOOLS.items():
-        present=(path / ".git").exists() or (path / "README.md").exists()
-        rows.append({"id":key,"name":name,"role":role,"source_present":present,
-                     "path":str(path),"state":"source-ready" if present else "not-downloaded",
-                     "launch_configured":bool(os.environ.get("VD_LAUNCH_"+key.upper().replace("-","_")))})
-    rows.extend(agent._tool_status())
-    return rows
+    return agent._tool_status()
 
 def projects_list():
     PROJECTS.mkdir(parents=True, exist_ok=True)
