@@ -56,7 +56,7 @@ IPAdapter Plus is an optional ComfyUI custom node, not an automatic character-co
 
 ## Finish an episode
 
-The agent can generate a dialogue WAV with Piper, run MuseTalk on a video/audio pair, and assemble ordered clips with FFmpeg. The episode assembler accepts video media IDs in shot order and, optionally, one audio file per clip in the same order. It creates a new MP4 in the project's exports folder and never overwrites source media.
+For a complete episode, save a shot list, import a video-output ComfyUI API workflow, ensure each character has one reference image and configure a Piper voice model. Ask Qwen to render the episode and name the workflow file. It calls the `render_episode` tool, which submits each scene, uploads character references to the workflow's `LoadImage` nodes, waits for ComfyUI, generates dialogue with Piper, runs MuseTalk when configured (or attaches dialogue audio when MuseTalk is not configured), and exports the ordered clips with FFmpeg. A `production.json` manifest records scene results and errors. The tool requires exactly one `LoadImage` node per character in the scene, connected to the workflow's reference-conditioning graph. It currently uses the project's configured Piper voice for dialogue; per-character voice selection and resumable job recovery are not implemented yet.
 
 ## Important limitations
 
