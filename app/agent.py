@@ -331,6 +331,7 @@ def _get_comfyui_job(args):
                 if any(x.get("comfyui_prompt_id")==prompt_id and x.get("name")==filename for x in data.get("media",[])): continue
                 query=urlencode({"filename":filename,"subfolder":str(item.get("subfolder","")),"type":str(item.get("type","output"))})
                 request=urllib.request.Request(get_settings()["comfyui_url"]+"/view?"+query)
+                dest=None
                 try:
                     with urllib.request.urlopen(request,timeout=90) as response:
                         dest=target/(uuid.uuid4().hex[:8]+"_"+filename)
@@ -346,7 +347,7 @@ def _get_comfyui_job(args):
                     data.setdefault("media",[]).append(record); saved.append(record)
                 except Exception as e:
                     try:
-                        if "dest" in locals() and dest.exists(): dest.unlink()
+                        if dest is not None and dest.exists(): dest.unlink()
                     except Exception: pass
                     saved.append({"name":filename,"download_error":str(e)[:250]})
     data["updated_at"]=_now()
@@ -362,7 +363,7 @@ def _upload_reference_to_comfyui(args):
         raise ValueError("Choose an imported image reference.")
     if source.stat().st_size>25*1024*1024: raise ValueError("Reference image must be 25 MB or smaller.")
     boundary="----VideoDirector"+uuid.uuid4().hex
-    filename=source.name.replace('"',"_")
+    filename=source.name.replace('"',"_").replace("\\r","_").replace("\\n","_")
     head=(f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode()
     body=head+source.read_bytes()+f"\r\n--{boundary}--\r\n".encode()
     req=urllib.request.Request(get_settings()["comfyui_url"]+"/upload/image?type=input&overwrite=true",data=body,headers={"Content-Type":"multipart/form-data; boundary="+boundary})
