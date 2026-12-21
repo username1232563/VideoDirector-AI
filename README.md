@@ -1,34 +1,51 @@
 # VideoDirector AI
 
-A unified workspace that connects established open-source video, dubbing, voice and AI-generation tools while keeping their upstream source code intact.
+A local-first video production workspace that brings together established open-source editing, dubbing, voice and AI-video tools.
 
-## Upstream tools
+## Start on Windows
 
-The tools are included as Git submodules, not rewritten copies:
+1. Install Git and Python 3.11+.
+2. Clone the project with its original upstream repositories:
 
-- `tools/opencut` — OpenCut video editor
-- `tools/opendub` — OpenDub dubbing workflow
-- `tools/voicestudio` — VoiceStudio voice tools
-- `tools/ltx-desktop` — LTX Desktop AI video generation
+   ```powershell
+   git clone --recurse-submodules https://github.com/username1232563/VideoDirector-AI.git
+   cd VideoDirector-AI
+   ```
 
-## Clone everything
+3. Double-click `scripts\\start.bat`.
 
-Use:
+The dashboard opens at `http://127.0.0.1:8765`. No pip packages or API keys are required for the project manager. Install FFmpeg separately if you want automatic media metadata.
 
-```powershell
-git clone --recurse-submodules https://github.com/username1232563/VideoDirector-AI.git
-```
+If the source tools were not downloaded during clone, run `scripts\\setup-tools.bat`. To start the dashboard without repeating submodule setup, use `scripts\\start-workspace.bat`.
 
-If you already cloned the repository:
+## Included upstream source repositories
 
-```powershell
-git submodule update --init --recursive
-```
+These are pinned Git submodules, preserving original code and commit history:
 
-The root application will coordinate these tools through documented launch/integration adapters. Upstream projects remain independently buildable and retain their own licenses and notices.
+- OpenCut and OpenCut Classic
+- OpenDub
+- VoiceStudio
+- LTX Desktop
 
-## Important
+Run `git submodule update --init --recursive` to populate the folders after a normal clone.
 
-Submodules preserve the upstream repositories and their commit history. This workspace does not claim that all upstream tools already share a common project format or API. Integration is added in the root app without modifying upstream source.
+## What the workspace does today
 
-See [UPSTREAM.md](UPSTREAM.md) and [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md).
+- Creates local projects and manifests.
+- Copies source media into a project without modifying the original.
+- Supports video, audio and subtitle imports.
+- Uses FFprobe when installed to inspect media.
+- Detects whether upstream source folders are present.
+- Opens upstream source folders, or launches installed apps when configured.
+
+**Important:** Opening a source folder is not the same as launching a built application. Install each upstream tool using its own current instructions, then configure its launch command as described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Current integration status
+
+This is the first functional orchestration shell, not yet a fully automated one-click AI editor. The upstream tools have different runtimes, models and project formats. Verified adapters, background job management, scene analysis, script generation and final render automation are planned next. No unsupported API calls are faked.
+
+See [UPSTREAM.md](UPSTREAM.md), [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md), and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Licensing
+
+Keep all upstream license and attribution files intact. VoiceStudio is AGPL-3.0; the other listed projects have their own licenses. Model weights and third-party dependencies may have separate terms. Review these before distributing a paid build.
