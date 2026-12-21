@@ -43,7 +43,9 @@ def snapshot() -> dict:
         "piper": bool(piper_model and piper_model.is_file() and piper_python and piper_python.is_file()),
         "musetalk": bool(muse_root and (muse_root / "scripts" / "inference.py").is_file()
                          and settings.get("musetalk_python") and Path(settings["musetalk_python"]).is_file()
-                         and settings.get("musetalk_unet") and Path(settings["musetalk_unet"]).is_file())
+                         and settings.get("musetalk_unet") and Path(settings["musetalk_unet"]).is_file()
+                         and settings.get("musetalk_unet_config") and Path(settings["musetalk_unet_config"]).is_file()
+                         and settings.get("musetalk_whisper_dir") and Path(settings["musetalk_whisper_dir"]).is_dir())
     }
     return result
 
@@ -57,17 +59,22 @@ def _run(command, *, cwd=None, env=None, label="Running command", timeout=None):
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     )
     lines = []
-    try:
+    def read_output():
         for line in proc.stdout:
             line = line.rstrip()
             if line:
                 lines.append(line)
                 _log(line)
+    reader = threading.Thread(target=read_output, daemon=True)
+    reader.start()
+    try:
         code = proc.wait(timeout=timeout)
-    except Exception:
+    except subprocess.TimeoutExpired:
         proc.kill()
         proc.wait()
-        raise
+        reader.join(timeout=5)
+        raise RuntimeError(label + " timed out after " + str(timeout) + " seconds.")
+    reader.join(timeout=10)
     if code:
         tail = "\n".join(lines[-30:])
         raise RuntimeError(label + " failed (exit " + str(code) + ").\n" + tail[-5000:])
