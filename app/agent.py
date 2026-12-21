@@ -1,0 +1,267 @@
+from __future__ import annotations
+import json, os, subprocess, shutil, urllib.request, urllib.error, uuid
+from pathlib import Path
+from datetime import datetime, timezone
+
+DATA = Path(os.environ.get("VIDEODIRECTOR_HOME", Path.home() / "VideoDirectorAI"))
+CHATS = DATA / "chats"
+SETTINGS = DATA / "settings.json"
+OLLAMA = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+MAX_TOOL_ROUNDS = 5
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+def _read(path, default):
+    try: return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError): return default
+
+def get_settings():
+    d = _read(SETTINGS, {})
+    return {"model": d.get("model", "qwen3:8b"), "ollama_url": d.get("ollama_url", OLLAMA),
+            "auto_tools": bool(d.get("auto_tools", True)), "theme": d.get("theme", "midnight"),
+            "accent": d.get("accent", "violet")}
+
+def save_settings(data):
+    old = get_settings()
+    allowed = {"model", "ollama_url", "auto_tools", "theme", "accent"}
+    for k in allowed:
+        if k in data: old[k] = data[k]
+    old["ollama_url"] = str(old["ollama_url"]).rstrip("/")
+    if not old["ollama_url"].startswith(("http://127.0.0.1", "http://localhost", "http://[::1]")):
+        raise ValueError("Ollama must use a local loopback address.")
+    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS.write_text(json.dumps(old, indent=2), encoding="utf-8")
+    return old
+
+def ollama_models():
+    url = get_settings()["ollama_url"] + "/api/tags"
+    try:
+        req = urllib.request.Request(url, headers={"Accept":"application/json"})
+        with urllib.request.urlopen(req, timeout=3) as r: data=json.loads(r.read())
+        return {"online": True, "models": [x.get("name") for x in data.get("models", []) if x.get("name")]}
+    except Exception as e:
+        return {"online": False, "models": [], "error": str(e)[:220]}
+
+def _project(project_id):
+    if not project_id or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for c in project_id):
+        raise ValueError("Invalid project id")
+    root=(DATA/"projects"/project_id).resolve()
+    if root.parent != (DATA/"projects").resolve(): raise ValueError("Invalid project path")
+    data=_read(root/"project.json", None)
+    if data is None: raise ValueError("Project not found")
+    return root,data
+
+def _tool_status():
+    base=Path(__file__).resolve().parents[1]
+    defs=[
+      ("opencut","OpenCut","tools/opencut","editor"),
+      ("opencut-classic","OpenCut Classic","tools/opencut-classic","editor"),
+      ("opendub","OpenDub","tools/opendub","dubbing"),
+      ("voicestudio","VoiceStudio","tools/voicestudio","voice"),
+      ("ltx-desktop","LTX Desktop","tools/ltx-desktop","video-generation"),
+      ("comfyui","ComfyUI","tools/optional/ComfyUI","workflow-engine"),
+      ("musetalk","MuseTalk","tools/optional/MuseTalk","lip-sync"),
+    ]
+    out=[]
+    for key,name,path,role in defs:
+        p=base/path
+        out.append({"id":key,"name":name,"role":role,"installed":p.exists() and any(p.iterdir()) if p.exists() else False,
+                    "path":str(p),"launch_configured":bool(os.environ.get("VD_LAUNCH_"+key.upper().replace("-","_")))})
+    out += [
+      {"id":"ollama","name":"Ollama / Qwen","role":"local-agent-model","installed":ollama_models()["online"],"path":get_settings()["ollama_url"],"launch_configured":False},
+      {"id":"ffmpeg","name":"FFmpeg","role":"media-processing","installed":bool(shutil.which("ffmpeg")),"path":shutil.which("ffmpeg") or ""},
+      {"id":"faster-whisper","name":"faster-whisper","role":"transcription","installed":_has_module("faster_whisper"),"path":"Python package"},
+      {"id":"scenedetect","name":"PySceneDetect","role":"scene-detection","installed":bool(shutil.which("scenedetect")),"path":shutil.which("scenedetect") or ""},
+    ]
+    return out
+
+def _has_module(name):
+    try:
+        import importlib.util
+        return importlib.util.find_spec(name) is not None
+    except Exception: return False
+
+def _project_list(_args):
+    root=DATA/"projects"; root.mkdir(parents=True,exist_ok=True); rows=[]
+    for p in sorted(root.iterdir(), key=lambda x:x.stat().st_mtime, reverse=True):
+        d=_read(p/"project.json",None) if p.is_dir() else None
+        if d: rows.append({"id":d.get("id",p.name),"name":d.get("name",p.name),"media_count":len(d.get("media",[])),"updated_at":d.get("updated_at")})
+    return {"projects":rows}
+
+def _project_details(args):
+    p,d=_project(args["project_id"])
+    return {"project":{"id":d.get("id"),"name":d.get("name"),"notes":d.get("notes",""),"media":d.get("media",[]),"workflow":d.get("workflow",{})}}
+
+def _tool_status_call(_args):
+    return {"tools":_tool_status()}
+
+def _probe_media(args):
+    p,d=_project(args["project_id"])
+    item=next((x for x in d.get("media",[]) if x.get("id")==args["media_id"]),None)
+    if not item: raise ValueError("Media item not found")
+    path=(p/item["relative_path"]).resolve()
+    if p not in path.parents or not path.is_file(): raise ValueError("Media path is invalid")
+    ffprobe=shutil.which("ffprobe")
+    if not ffprobe: return {"error":"FFprobe is not installed. Install FFmpeg to enable media inspection."}
+    proc=subprocess.run([ffprobe,"-v","error","-show_format","-show_streams","-of","json",str(path)],capture_output=True,text=True,timeout=45)
+    if proc.returncode: raise RuntimeError(proc.stderr[-500:])
+    return {"file":item["name"],"metadata":json.loads(proc.stdout)}
+
+def _extract_audio(args):
+    p,d=_project(args["project_id"])
+    item=next((x for x in d.get("media",[]) if x.get("id")==args["media_id"]),None)
+    if not item: raise ValueError("Media item not found")
+    source=(p/item["relative_path"]).resolve()
+    if p not in source.parents or not source.is_file(): raise ValueError("Media path is invalid")
+    ffmpeg=shutil.which("ffmpeg")
+    if not ffmpeg: raise RuntimeError("FFmpeg is not installed.")
+    dest=p/"media"/"audio"/(Path(item["name"]).stem+"_audio.wav")
+    if dest.exists(): dest=dest.with_name(dest.stem+"_"+uuid.uuid4().hex[:6]+".wav")
+    proc=subprocess.run([ffmpeg,"-y","-i",str(source),"-vn","-acodec","pcm_s16le","-ar","16000","-ac","1",str(dest)],capture_output=True,text=True,timeout=3600)
+    if proc.returncode: raise RuntimeError(proc.stderr[-900:])
+    record={"id":uuid.uuid4().hex[:10],"name":dest.name,"relative_path":str(dest.relative_to(p)).replace("\\","/"),"size_bytes":dest.stat().st_size,"added_at":_now(),"metadata_status":"audio-extracted"}
+    d.setdefault("media",[]).append(record); d["updated_at"]=_now()
+    (p/"project.json").write_text(json.dumps(d,indent=2),encoding="utf-8")
+    return {"created":record,"message":"Audio extracted to a new WAV file. Original media was not changed."}
+
+def _transcribe(args):
+    p,d=_project(args["project_id"])
+    item=next((x for x in d.get("media",[]) if x.get("id")==args["media_id"]),None)
+    if not item: raise ValueError("Media item not found")
+    source=(p/item["relative_path"]).resolve()
+    if p not in source.parents or not source.is_file(): raise ValueError("Media path is invalid")
+    try: from faster_whisper import WhisperModel
+    except Exception: raise RuntimeError("faster-whisper is not installed. Install it from the optional AI tools setup.")
+    model_name=args.get("model_size","small")
+    if model_name not in {"tiny","base","small","medium"}: model_name="small"
+    model=WhisperModel(model_name, device="auto", compute_type="int8")
+    segments,info=model.transcribe(str(source), vad_filter=True)
+    rows=[{"start":round(s.start,3),"end":round(s.end,3),"text":s.text.strip()} for s in segments]
+    srt=[]
+    def stamp(t):
+        ms=int(t*1000); h,ms=divmod(ms,3600000); m,ms=divmod(ms,60000); sec,ms=divmod(ms,1000)
+        return f"{h:02}:{m:02}:{sec:02},{ms:03}"
+    for i,s in enumerate(rows,1): srt += [str(i),stamp(s["start"])+" --> "+stamp(s["end"]),s["text"],""]
+    dest=p/"subtitles"/(Path(item["name"]).stem+".srt"); dest.parent.mkdir(exist_ok=True)
+    dest.write_text("\n".join(srt),encoding="utf-8")
+    return {"language":info.language,"language_probability":round(info.language_probability,3),"segments":rows,"subtitle_file":str(dest.relative_to(p)).replace("\\","/")}
+
+def _detect_scenes(args):
+    p,d=_project(args["project_id"])
+    item=next((x for x in d.get("media",[]) if x.get("id")==args["media_id"]),None)
+    if not item: raise ValueError("Media item not found")
+    source=(p/item["relative_path"]).resolve()
+    if p not in source.parents or not source.is_file(): raise ValueError("Media path is invalid")
+    exe=shutil.which("scenedetect")
+    if not exe: raise RuntimeError("PySceneDetect is not installed. Install the optional AI tools.")
+    proc=subprocess.run([exe,"-i",str(source),"detect-content","-t","27.0","list-scenes","-o",str(p/"logs")],capture_output=True,text=True,timeout=1800)
+    if proc.returncode: raise RuntimeError(proc.stderr[-700:])
+    return {"message":"Scene detection finished. CSV output is saved in the project's logs folder.","output":proc.stdout[-3000:]}
+
+def _open_tool(args):
+    key=args["tool_id"]
+    allowed={"opencut","opencut-classic","opendub","voicestudio","ltx-desktop","comfyui","musetalk"}
+    if key not in allowed: raise ValueError("Tool is not in the allowlist")
+    base=Path(__file__).resolve().parents[1]
+    paths={"opencut":"tools/opencut","opencut-classic":"tools/opencut-classic","opendub":"tools/opendub","voicestudio":"tools/voicestudio","ltx-desktop":"tools/ltx-desktop","comfyui":"tools/optional/ComfyUI","musetalk":"tools/optional/MuseTalk"}
+    env="VD_LAUNCH_"+key.upper().replace("-","_"); cmd=os.environ.get(env)
+    path=base/paths[key]
+    if cmd:
+        subprocess.Popen(cmd,shell=True,cwd=str(path if path.exists() else base))
+        return {"message":"Configured application launch started."}
+    if not path.exists(): return {"message":"Tool is not installed yet. Run scripts/install-ai-tools.bat for optional tools."}
+    if os.name=="nt": os.startfile(str(path))
+    elif os.sys.platform=="darwin": subprocess.Popen(["open",str(path)])
+    else: subprocess.Popen(["xdg-open",str(path)])
+    return {"message":"Opened the tool's source folder. Build/install it using its upstream instructions."}
+
+TOOL_DEFS=[
+ {"type":"function","function":{"name":"list_projects","description":"List all local video projects and their media counts.","parameters":{"type":"object","properties":{},"required":[]}}},
+ {"type":"function","function":{"name":"get_project_details","description":"Read a project's notes, workflow status and imported media. Use the project ID from list_projects.","parameters":{"type":"object","properties":{"project_id":{"type":"string"}},"required":["project_id"]}}},
+ {"type":"function","function":{"name":"get_tool_status","description":"Check which local editing, voice, AI, transcription and scene tools are installed and reachable.","parameters":{"type":"object","properties":{},"required":[]}}},
+ {"type":"function","function":{"name":"inspect_media","description":"Read technical metadata for one imported project media item using FFprobe.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"media_id":{"type":"string"}},"required":["project_id","media_id"]}}},
+ {"type":"function","function":{"name":"extract_audio","description":"Extract a WAV audio track from an imported video into the project. This creates a new file and never overwrites the original.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"media_id":{"type":"string"}},"required":["project_id","media_id"]}}},
+ {"type":"function","function":{"name":"transcribe_media","description":"Transcribe an imported media file locally with faster-whisper and save an SRT subtitle file. Requires faster-whisper to be installed.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"media_id":{"type":"string"},"model_size":{"type":"string","enum":["tiny","base","small","medium"]}},"required":["project_id","media_id"]}}},
+ {"type":"function","function":{"name":"detect_scenes","description":"Detect scene boundaries in an imported video and save a report. Requires PySceneDetect and FFmpeg.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"media_id":{"type":"string"}},"required":["project_id","media_id"]}}},
+ {"type":"function","function":{"name":"open_tool","description":"Open one of the installed editor, dubbing, voice or generation tools. This only opens a configured app or source folder; it does not silently install software.","parameters":{"type":"object","properties":{"tool_id":{"type":"string","enum":["opencut","opencut-classic","opendub","voicestudio","ltx-desktop","comfyui","musetalk"]}},"required":["tool_id"]}}}
+]
+FUNCTIONS={"list_projects":_project_list,"get_project_details":_project_details,"get_tool_status":_tool_status_call,
+           "inspect_media":_probe_media,"extract_audio":_extract_audio,"transcribe_media":_transcribe,
+           "detect_scenes":_detect_scenes,"open_tool":_open_tool}
+
+def _call_ollama(messages, model, url):
+    payload={"model":model,"messages":messages,"tools":TOOL_DEFS,"stream":False,"options":{"temperature":0.25}}
+    req=urllib.request.Request(url+"/api/chat",data=json.dumps(payload).encode(),headers={"Content-Type":"application/json"})
+    try:
+        with urllib.request.urlopen(req,timeout=240) as r: return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        detail=e.read().decode("utf-8","replace")[:700]
+        raise RuntimeError("Ollama error: "+detail)
+    except Exception as e: raise RuntimeError("Cannot reach Ollama at "+url+". Start Ollama and load a Qwen model. "+str(e)[:250])
+
+def list_chats():
+    CHATS.mkdir(parents=True,exist_ok=True); rows=[]
+    for f in sorted(CHATS.glob("*.json"),key=lambda x:x.stat().st_mtime,reverse=True):
+        d=_read(f,{})
+        if d: rows.append({"id":d.get("id",f.stem),"title":d.get("title","New chat"),"updated_at":d.get("updated_at")})
+    return rows
+
+def get_chat(chat_id):
+    if not chat_id or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for c in chat_id): raise ValueError("Invalid chat id")
+    d=_read(CHATS/(chat_id+".json"),None)
+    if d is None: raise ValueError("Chat not found")
+    return d
+
+def new_chat():
+    CHATS.mkdir(parents=True,exist_ok=True); cid=uuid.uuid4().hex[:14]
+    d={"id":cid,"title":"New chat","created_at":_now(),"updated_at":_now(),"messages":[]}
+    (CHATS/(cid+".json")).write_text(json.dumps(d,indent=2),encoding="utf-8")
+    return d
+
+def chat(chat_id, text):
+    if not isinstance(text,str) or not text.strip(): raise ValueError("Write a message first.")
+    if len(text)>12000: raise ValueError("Message is too long.")
+    d=get_chat(chat_id)
+    settings=get_settings(); model=settings["model"]; url=settings["ollama_url"]
+    if not model: raise ValueError("Choose an Ollama model in Settings.")
+    user={"role":"user","content":text.strip(),"created_at":_now()}
+    d["messages"].append(user)
+    if d["title"]=="New chat": d["title"]=text.strip()[:54]+("…" if len(text)>54 else "")
+    system=("You are VideoDirector AI, a local-first video production assistant. Reply in the user's language. "
+      "You can call the provided local tools when they help. Use tools instead of pretending to inspect or edit files. "
+      "Never claim a task succeeded unless a tool returned success. Prefer safe, non-destructive actions. "
+      "Never overwrite source media. Before voice likeness cloning, require the user to confirm they own the voice or have explicit permission. "
+      "Do not send media to external services. Explain missing tools clearly. For video generation, describe the required ComfyUI workflow and assets rather than inventing a finished render.")
+    messages=[{"role":"system","content":system}]
+    for m in d["messages"][-24:]:
+        messages.append({"role":m["role"],"content":m.get("content","")})
+    calls=[]
+    for _ in range(MAX_TOOL_ROUNDS):
+        result=_call_ollama(messages,model,url); msg=result.get("message",{})
+        calls_found=msg.get("tool_calls") or []
+        if not calls_found:
+            answer=msg.get("content","").strip() or "The model returned an empty response."
+            d["messages"].append({"role":"assistant","content":answer,"created_at":_now(),"tool_calls":calls})
+            d["updated_at"]=_now()
+            (CHATS/(chat_id+".json")).write_text(json.dumps(d,indent=2,ensure_ascii=False),encoding="utf-8")
+            return {"chat":d,"answer":answer,"tool_calls":calls}
+        messages.append(msg)
+        for call in calls_found:
+            fn=call.get("function",{}); name=fn.get("name"); args=fn.get("arguments") or {}
+            if isinstance(args,str):
+                try: args=json.loads(args)
+                except Exception: args={}
+            try:
+                if name not in FUNCTIONS: raise ValueError("Unknown tool")
+                output=FUNCTIONS[name](args)
+                tool_result={"ok":True,"result":output}
+            except Exception as e:
+                tool_result={"ok":False,"error":str(e)[:900]}
+            calls.append({"name":name,"arguments":args,"result":tool_result})
+            messages.append({"role":"tool","content":json.dumps(tool_result,ensure_ascii=False)})
+    answer="I reached the tool-call limit for this message. The completed tool results are shown above; ask me to continue."
+    d["messages"].append({"role":"assistant","content":answer,"created_at":_now(),"tool_calls":calls})
+    d["updated_at"]=_now()
+    (CHATS/(chat_id+".json")).write_text(json.dumps(d,indent=2,ensure_ascii=False),encoding="utf-8")
+    return {"chat":d,"answer":answer,"tool_calls":calls}
