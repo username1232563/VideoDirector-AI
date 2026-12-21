@@ -74,9 +74,12 @@ class ProductionToolTests(unittest.TestCase):
     def test_piper_tool_creates_and_registers_wav(self):
         model = self.root / "voice.onnx"
         model.write_bytes(b"model")
+        def fake_piper(cmd, **kwargs):
+            Path(cmd[cmd.index("-f") + 1]).write_bytes(b"wav" * 1000)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
         with patch.object(agent, "get_settings", return_value={"piper_model_path": str(model)}), \
              patch.object(agent, "_configured_file", return_value=model), \
-             patch.object(agent.subprocess, "run", side_effect=lambda cmd, **kw: (Path(cmd[cmd.index("-f") + 1]).write_bytes(b"wav" * 1000) or SimpleNamespace(returncode=0, stdout="", stderr=""))):
+             patch.object(agent.subprocess, "run", side_effect=fake_piper):
             result = agent._generate_voice_line({"project_id": self.project_id, "text": "Hei, dette er en test."})
         self.assertEqual(result["audio"]["metadata_status"], "generated-dialogue-audio")
 
