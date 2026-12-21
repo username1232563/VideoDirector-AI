@@ -68,7 +68,6 @@ def _tool_status():
       ("ltx-desktop","LTX Desktop","tools/ltx-desktop","video-generation"),
       ("comfyui","ComfyUI","tools/optional/ComfyUI","workflow-engine"),
       ("musetalk","MuseTalk","tools/optional/MuseTalk","lip-sync"),
-      ("piper","Piper TTS","Python package: piper-tts","text-to-speech"),
     ]
     out=[]
     for key,name,path,role in defs:
@@ -80,7 +79,7 @@ def _tool_status():
         comfy_online=True
     except Exception: comfy_online=False
     out += [
-      {"id":"piper-model","name":"Piper voice model","role":"local-text-to-speech","installed":bool(get_settings().get("piper_model_path")) and Path(get_settings()["piper_model_path"]).is_file(),"path":get_settings().get("piper_model_path","")},
+      {"id":"piper","name":"Piper TTS","role":"local-text-to-speech","installed":_has_module("piper") and bool(get_settings().get("piper_model_path")) and Path(get_settings()["piper_model_path"]).is_file(),"path":get_settings().get("piper_model_path","")},
       {"id":"musetalk-config","name":"MuseTalk inference setup","role":"local-lip-sync","installed":all(bool(get_settings().get(k)) and Path(get_settings()[k]).exists() for k in ("musetalk_dir","musetalk_python","musetalk_unet","musetalk_unet_config","musetalk_whisper_dir")),"path":get_settings().get("musetalk_dir","")},
       {"id":"comfyui-api","name":"ComfyUI API","role":"local-workflow-generation","installed":comfy_online,"path":get_settings()["comfyui_url"],"launch_configured":False},
       {"id":"ollama","name":"Ollama / Qwen","role":"local-agent-model","installed":ollama_models()["online"],"path":get_settings()["ollama_url"],"launch_configured":False},
@@ -431,8 +430,8 @@ def _lip_sync_with_musetalk(args):
     result_dir=work/"results"
     try:
         # Use generated, shell-safe relative filenames because upstream inference invokes FFmpeg internally.
-        safe_video=work/"input_video"+video_source.suffix.lower()
-        safe_audio=work/"input_audio"+audio_source.suffix.lower()
+        safe_video=work/("input_video"+video_source.suffix.lower())
+        safe_audio=work/("input_audio"+audio_source.suffix.lower())
         shutil.copy2(video_source,safe_video); shutil.copy2(audio_source,safe_audio)
         config=work/"inference.yaml"
         config.write_text("task_0:\n  video_path: \""+work_name+"/input_video"+video_source.suffix.lower()+"\"\n  audio_path: \""+work_name+"/input_audio"+audio_source.suffix.lower()+"\"\n",encoding="utf-8")
