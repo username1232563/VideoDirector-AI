@@ -1,11 +1,11 @@
 from __future__ import annotations
-import json, os, shutil, subprocess, sys, threading, uuid
+import json, os, shutil, subprocess, sys, threading, uuid, webbrowser
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]\nRESOURCE_ROOT = Path(getattr(sys, "_MEIPASS", ROOT))
 DATA = Path(os.environ.get("VIDEODIRECTOR_HOME", Path.home() / "VideoDirectorAI"))
 PROJECTS = DATA / "projects"
 TOOLS = {
@@ -110,7 +110,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e: self.send_json({"error":str(e)},400)
             return
         if u.path=="/":
-            html=(ROOT/"app"/"index.html").read_bytes()
+            html=(RESOURCE_ROOT/"app"/"index.html").read_bytes()
             self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8"); self.send_header("Content-Length",str(len(html))); self.end_headers(); self.wfile.write(html); return
         self.send_json({"error":"Not found"},404)
     def do_POST(self):
