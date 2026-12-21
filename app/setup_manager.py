@@ -176,7 +176,9 @@ def _install_musetalk():
     downloader = root / "download_weights.bat"
     if not downloader.is_file():
         raise RuntimeError("MuseTalk's official download_weights.bat is missing.")
-    _run(["cmd", "/c", str(downloader)], cwd=root, label="Downloading MuseTalk v1.5 and auxiliary weights", timeout=14400)
+    download_env = os.environ.copy()
+    download_env["PATH"] = str(venv / "Scripts") + os.pathsep + download_env.get("PATH", "")
+    _run(["cmd", "/c", str(downloader)], cwd=root, env=download_env, label="Downloading MuseTalk v1.5 and auxiliary weights", timeout=14400)
     model_dir = root / "models"
     required = [
         model_dir / "musetalkV15" / "unet.pth",
@@ -230,11 +232,14 @@ def start(target="all"):
         raise ValueError("Choose all, piper or musetalk.")
     with STATE_LOCK:
         if STATE["running"]:
-            return snapshot()
-        STATE.update({
-            "running": True, "status": "running", "step": "Starting setup",
-            "progress": 1, "logs": [], "error": "", "started_at": datetime.now(timezone.utc).isoformat(),
-            "finished_at": None, "installed": {}
-        })
-    threading.Thread(target=_worker, args=(target,), daemon=True).start()
+            already_running = True
+        else:
+            already_running = False
+            STATE.update({
+                "running": True, "status": "running", "step": "Starting setup",
+                "progress": 1, "logs": [], "error": "", "started_at": datetime.now(timezone.utc).isoformat(),
+                "finished_at": None, "installed": {}
+            })
+    if not already_running:
+        threading.Thread(target=_worker, args=(target,), daemon=True).start()
     return snapshot()
