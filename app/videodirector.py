@@ -117,6 +117,29 @@ class Handler(BaseHTTPRequestHandler):
         u=urlparse(self.path); length=int(self.headers.get("Content-Length","0"))
         if length>8*1024*1024*1024: self.send_json({"error":"File too large"},413); return
         try:
+            if u.path.startswith("/api/projects/") and u.path.endswith("/media"):
+                pid=u.path.split("/")[-2]; p=safe_project(pid); f=p/"project.json"; d=read_json(f,None)
+                if d is None: self.send_json({"error":"Project not found"},404); return
+                name=parse_qs(u.query).get("name",["video.mp4"])[0]
+                name=Path(name.replace("\\\\","/")).name
+                ext=Path(name).suffix.lower()
+                if ext not in {".mp4",".mov",".mkv",".webm",".avi",".m4v",".mp3",".wav",".m4a",".aac",".flac",".srt"}:
+                    self.send_json({"error":"Unsupported media type"},415); return
+                if length <= 0: self.send_json({"error":"Empty upload"},400); return
+                if length > 20 * 1024 * 1024 * 1024: self.send_json({"error":"File exceeds the 20 GB upload limit"},413); return
+                dest=p/"media"/("audio" if ext in {".mp3",".wav",".m4a",".aac",".flac"} else "originals")
+                dest.mkdir(parents=True,exist_ok=True)
+                target=dest/(uuid.uuid4().hex[:8]+"_"+name)
+                remaining=length
+                with target.open("wb") as out:
+                    while remaining:
+                        chunk=self.rfile.read(min(1024*1024,remaining))
+                        if not chunk: raise IOError("Upload ended before all bytes arrived")
+                        out.write(chunk); remaining-=len(chunk)
+                item={"id":uuid.uuid4().hex[:10],"name":name,"relative_path":str(target.relative_to(p)).replace("\\\\","/"),"size_bytes":length,"added_at":now(),**inspect_media(target)}
+                d.setdefault("media",[]).append(item); d["updated_at"]=now()
+                f.write_text(json.dumps(d,indent=2),encoding="utf-8")
+                self.send_json({"ok":True,"media":item}); return
             raw=self.rfile.read(length)
             if u.path=="/api/projects":
                 d=json.loads(raw or b"{}"); self.send_json(create_project(d.get("name",""))); return
@@ -125,23 +148,6 @@ class Handler(BaseHTTPRequestHandler):
                 if d is None: self.send_json({"error":"Project not found"},404); return
                 d["notes"]=json.loads(raw or b"{}").get("notes","")[:20000]; d["updated_at"]=now()
                 f.write_text(json.dumps(d,indent=2),encoding="utf-8"); self.send_json({"ok":True}); return
-            if u.path.startswith("/api/projects/") and u.path.endswith("/media"):
-                pid=u.path.split("/")[-2]; p=safe_project(pid); f=p/"project.json"; d=read_json(f,None)
-                if d is None: self.send_json({"error":"Project not found"},404); return
-                name=parse_qs(u.query).get("name",["video.mp4"])[0]
-                name=Path(name.replace("\\","/")).name
-                ext=Path(name).suffix.lower()
-                if ext not in {".mp4",".mov",".mkv",".webm",".avi",".m4v",".mp3",".wav",".m4a",".aac",".flac",".srt"}:
-                    self.send_json({"error":"Unsupported media type"},415); return
-                if not raw: self.send_json({"error":"Empty upload"},400); return
-                dest=p/"media"/("audio" if ext in {".mp3",".wav",".m4a",".aac",".flac"} else "originals")
-                dest.mkdir(parents=True,exist_ok=True)
-                target=dest/(uuid.uuid4().hex[:8]+"_"+name)
-                target.write_bytes(raw)
-                item={"id":uuid.uuid4().hex[:10],"name":name,"relative_path":str(target.relative_to(p)).replace("\\","/"),"size_bytes":len(raw),"added_at":now(),**inspect_media(target)}
-                d.setdefault("media",[]).append(item); d["updated_at"]=now()
-                f.write_text(json.dumps(d,indent=2),encoding="utf-8")
-                self.send_json({"ok":True,"media":item}); return
             if u.path.startswith("/api/tools/") and u.path.endswith("/launch"):
                 key=u.path.split("/")[-2]; self.send_json(launch_tool(key)); return
             self.send_json({"error":"Not found"},404)
