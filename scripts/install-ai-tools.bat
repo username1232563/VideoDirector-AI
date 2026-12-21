@@ -42,16 +42,17 @@ if not exist tools\optional\Piper (
 )
 if errorlevel 1 goto failed
 echo.
-echo [5/6] Installing local transcription and scene-analysis packages...
+echo [5/6] Installing local voice, transcription and scene-analysis packages...
 where py >nul 2>nul
 if errorlevel 1 (
-  python -m pip install --upgrade faster-whisper "scenedetect[opencv]"
+  python -m pip install --upgrade piper-tts faster-whisper "scenedetect[opencv]"
 ) else (
-  py -3 -m pip install --upgrade faster-whisper "scenedetect[opencv]"
+  py -3 -m pip install --upgrade piper-tts faster-whisper "scenedetect[opencv]"
 )
 if errorlevel 1 (
-  echo Optional Python packages could not be installed. The source repositories are still available.
+  echo Optional Python packages could not be installed. Source repositories are still available.
 )
+echo.
 echo.
 echo [6/6] Finished downloading optional tool source.
 echo.
