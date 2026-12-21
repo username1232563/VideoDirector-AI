@@ -51,7 +51,7 @@ def create_project(name):
     if not clean: raise ValueError("Project name is required")
     pid=uuid.uuid4().hex[:12]
     p=safe_project(pid)
-    for folder in ("media/originals","media/audio","media/generated","exports","scripts","subtitles","references","logs"):
+    for folder in ("media/originals","media/audio","media/generated","exports","scripts","subtitles","references","workflows","logs"):
         (p/folder).mkdir(parents=True,exist_ok=True)
     data={"schema_version":1,"id":pid,"name":clean,"created_at":now(),"updated_at":now(),
           "media":[],"notes":"","workflow":{"analysis":"not-started","script":"not-started","voice":"not-started","generation":"not-started","edit":"not-started","export":"not-started"}}
