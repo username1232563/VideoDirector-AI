@@ -47,7 +47,7 @@ MuseTalk can be used for audio-driven lip-sync after its separate environment an
 
 ## Current limitations
 
-- The app has local Qwen tool calling, chat history, project context, character bibles, shot lists, media inspection, audio extraction, transcription, scene detection and ComfyUI API workflow execution.
+- The app has local Qwen tool calling, chat history, project context, character bibles, shot lists, media inspection, frame extraction, contact sheets, proxy creation, clip trimming, audio normalization, transcription, scene detection and ComfyUI API workflow execution.
 - MuseTalk is downloaded and listed, but the app does not yet drive its full inference pipeline automatically.
 - OpenCut, OpenDub, VoiceStudio and LTX Desktop are launched through their own documented build/install commands; the app does not pretend their project formats are already interchangeable.
 - Model weights are not included in the EXE or ZIP. Model selection, GPU memory use, and speed depend on the workflow and model.
