@@ -1,5 +1,5 @@
 from __future__ import annotations
-import json, os, subprocess, shutil, urllib.request, urllib.error, uuid
+import json, os, sys, tempfile, subprocess, shutil, urllib.request, urllib.error, uuid
 from urllib.parse import urlparse, urlencode
 from pathlib import Path
 from datetime import datetime, timezone
@@ -21,11 +21,11 @@ def get_settings():
     d = _read(SETTINGS, {})
     return {"model": d.get("model", "qwen3:8b"), "ollama_url": d.get("ollama_url", OLLAMA), "comfyui_url": d.get("comfyui_url", os.environ.get("COMFYUI_HOST", "http://127.0.0.1:8188")),
             "auto_tools": bool(d.get("auto_tools", True)), "theme": d.get("theme", "midnight"),
-            "accent": d.get("accent", "violet")}
+            "accent": d.get("accent", "violet"), "piper_model_path": d.get("piper_model_path", ""), "musetalk_dir": d.get("musetalk_dir", ""), "musetalk_python": d.get("musetalk_python", ""), "musetalk_unet": d.get("musetalk_unet", ""), "musetalk_unet_config": d.get("musetalk_unet_config", ""), "musetalk_whisper_dir": d.get("musetalk_whisper_dir", "")}
 
 def save_settings(data):
     old = get_settings()
-    allowed = {"model", "ollama_url", "comfyui_url", "auto_tools", "theme", "accent"}
+    allowed = {"model", "ollama_url", "comfyui_url", "auto_tools", "theme", "accent", "piper_model_path", "musetalk_dir", "musetalk_python", "musetalk_unet", "musetalk_unet_config", "musetalk_whisper_dir"}
     for k in allowed:
         if k in data: old[k] = data[k]
     old["ollama_url"] = str(old["ollama_url"]).rstrip("/")
@@ -68,6 +68,7 @@ def _tool_status():
       ("ltx-desktop","LTX Desktop","tools/ltx-desktop","video-generation"),
       ("comfyui","ComfyUI","tools/optional/ComfyUI","workflow-engine"),
       ("musetalk","MuseTalk","tools/optional/MuseTalk","lip-sync"),
+      ("piper","Piper TTS","Python package: piper-tts","text-to-speech"),
     ]
     out=[]
     for key,name,path,role in defs:
@@ -79,6 +80,8 @@ def _tool_status():
         comfy_online=True
     except Exception: comfy_online=False
     out += [
+      {"id":"piper-model","name":"Piper voice model","role":"local-text-to-speech","installed":bool(get_settings().get("piper_model_path")) and Path(get_settings()["piper_model_path"]).is_file(),"path":get_settings().get("piper_model_path","")},
+      {"id":"musetalk-config","name":"MuseTalk inference setup","role":"local-lip-sync","installed":all(bool(get_settings().get(k)) and Path(get_settings()[k]).exists() for k in ("musetalk_dir","musetalk_python","musetalk_unet","musetalk_unet_config","musetalk_whisper_dir")),"path":get_settings().get("musetalk_dir","")},
       {"id":"comfyui-api","name":"ComfyUI API","role":"local-workflow-generation","installed":comfy_online,"path":get_settings()["comfyui_url"],"launch_configured":False},
       {"id":"ollama","name":"Ollama / Qwen","role":"local-agent-model","installed":ollama_models()["online"],"path":get_settings()["ollama_url"],"launch_configured":False},
       {"id":"ffmpeg","name":"FFmpeg","role":"media-processing","installed":bool(shutil.which("ffmpeg")),"path":shutil.which("ffmpeg") or ""},
@@ -372,6 +375,124 @@ def _upload_reference_to_comfyui(args):
     except Exception as e: raise RuntimeError("Could not upload reference to ComfyUI: "+str(e)[:300])
     return {"uploaded":True,"name":result.get("name"),"subfolder":result.get("subfolder",""),"type":result.get("type","input"),"workflow_hint":"Use the returned image name as the image input override for the reference-image node."}
 
+
+def _configured_file(settings, key, label, suffix=None):
+    raw=str(settings.get(key,"")).strip()
+    if not raw: raise RuntimeError(label+" is not configured in Settings.")
+    path=Path(raw).expanduser().resolve()
+    if not path.is_file(): raise RuntimeError(label+" file does not exist: "+str(path))
+    if suffix and path.suffix.lower()!=suffix: raise RuntimeError(label+" must be a "+suffix+" file.")
+    return path
+
+def _generate_voice_line(args):
+    root,data=_project(args["project_id"])
+    text=str(args.get("text","")).strip()
+    if not text or len(text)>3000: raise ValueError("Dialogue must contain between 1 and 3000 characters.")
+    settings=get_settings()
+    model=_configured_file(settings,"piper_model_path","Piper voice model",".onnx")
+    py=shutil.which("py") if getattr(sys,"frozen",False) else sys.executable
+    if getattr(sys,"frozen",False) and not py: py=shutil.which("python")
+    if not py: raise RuntimeError("Python is required to run Piper. Install piper-tts in the configured Python environment.")
+    folder=root/"media"/"audio"/"generated"; folder.mkdir(parents=True,exist_ok=True)
+    dest=folder/("dialogue_"+uuid.uuid4().hex[:10]+".wav")
+    cmd=[py,"-m","piper","-m",str(model),"-f",str(dest),"--",text]
+    proc=subprocess.run(cmd,capture_output=True,text=True,timeout=900)
+    if proc.returncode or not dest.is_file() or dest.stat().st_size<1000:
+        dest.unlink(missing_ok=True)
+        detail=(proc.stderr or proc.stdout or "Piper did not create an audio file.")[-900:]
+        raise RuntimeError("Piper voice generation failed. Confirm piper-tts is installed for this Python and the selected voice model is valid. "+detail)
+    record=_register_output(root,data,dest,"generated-dialogue-audio")
+    return {"audio":record,"message":"Dialogue audio generated locally with the selected Piper voice model. No voice cloning was performed."}
+
+def _lip_sync_with_musetalk(args):
+    root,data=_project(args["project_id"])
+    video_root,video_data,video_item,video_source=_get_project_media(args["project_id"],args["video_media_id"])
+    audio_root,audio_data,audio_item,audio_source=_get_project_media(args["project_id"],args["audio_media_id"])
+    if video_source.suffix.lower() not in {".mp4",".mov",".mkv",".webm",".avi",".m4v"}: raise ValueError("Lip-sync input must be a video file.")
+    if audio_source.suffix.lower() not in {".wav",".mp3",".m4a",".aac",".flac"}: raise ValueError("Lip-sync input must be an audio file.")
+    settings=get_settings()
+    def cfg_path(key,label,directory=False):
+        raw=str(settings.get(key,"")).strip()
+        if not raw: raise RuntimeError(label+" is not configured in Settings.")
+        path=Path(raw).expanduser().resolve()
+        if directory and not path.is_dir(): raise RuntimeError(label+" folder does not exist: "+str(path))
+        if not directory and not path.is_file(): raise RuntimeError(label+" file does not exist: "+str(path))
+        return path
+    repo=cfg_path("musetalk_dir","MuseTalk source folder",True)
+    py=cfg_path("musetalk_python","MuseTalk Python executable")
+    unet=cfg_path("musetalk_unet","MuseTalk v1.5 UNet weights")
+    unet_config=cfg_path("musetalk_unet_config","MuseTalk UNet config")
+    whisper=cfg_path("musetalk_whisper_dir","MuseTalk Whisper model folder",True)
+    if not (repo/"scripts"/"inference.py").is_file(): raise RuntimeError("MuseTalk source is missing scripts/inference.py.")
+    if not (repo/"musetalk").is_dir(): raise RuntimeError("MuseTalk source folder is incomplete. Follow its upstream installation instructions.")
+    work_name="vd_job_"+uuid.uuid4().hex[:10]
+    work=repo/work_name
+    work.mkdir(parents=True,exist_ok=False)
+    result_dir=work/"results"
+    try:
+        # Use generated, shell-safe relative filenames because upstream inference invokes FFmpeg internally.
+        safe_video=work/"input_video"+video_source.suffix.lower()
+        safe_audio=work/"input_audio"+audio_source.suffix.lower()
+        shutil.copy2(video_source,safe_video); shutil.copy2(audio_source,safe_audio)
+        config=work/"inference.yaml"
+        config.write_text("task_0:\n  video_path: \""+work_name+"/input_video"+video_source.suffix.lower()+"\"\n  audio_path: \""+work_name+"/input_audio"+audio_source.suffix.lower()+"\"\n",encoding="utf-8")
+        cmd=[str(py),"-m","scripts.inference","--inference_config",str(config.relative_to(repo)),
+             "--result_dir",str(result_dir.relative_to(repo)),"--unet_model_path",str(unet),
+             "--unet_config",str(unet_config),"--whisper_dir",str(whisper),"--version","v15",
+             "--batch_size","2","--use_float16","--output_vid_name","lip_synced.mp4"]
+        proc=subprocess.run(cmd,cwd=str(repo),capture_output=True,text=True,timeout=14400)
+        output=result_dir/"v15"/"lip_synced.mp4"
+        if proc.returncode or not output.is_file() or output.stat().st_size<1000:
+            detail=(proc.stderr or proc.stdout or "MuseTalk did not produce an output video.")[-1400:]
+            raise RuntimeError("MuseTalk inference failed. Check its separate Python environment, model weights, FFmpeg and GPU compatibility. "+detail)
+        dest=root/"media"/"generated"/("lipsync_"+uuid.uuid4().hex[:10]+".mp4")
+        dest.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(output,dest)
+        record=_register_output(root,data,dest,"musetalk-lip-synced-video")
+        return {"video":record,"message":"MuseTalk lip-sync finished. The source clip and audio were not modified."}
+    finally:
+        shutil.rmtree(work,ignore_errors=True)
+
+def _assemble_episode(args):
+    root,data=_project(args["project_id"])
+    ids=args.get("video_media_ids",[])
+    audio_ids=args.get("audio_media_ids",[])
+    if not isinstance(ids,list) or not 1<=len(ids)<=80: raise ValueError("Provide 1 to 80 video media IDs in episode order.")
+    if audio_ids and (not isinstance(audio_ids,list) or len(audio_ids)!=len(ids)):
+        raise ValueError("Provide either no separate audio list or exactly one audio media ID per video clip.")
+    videos=[_get_project_media(args["project_id"],mid)[3] for mid in ids]
+    audios=[_get_project_media(args["project_id"],mid)[3] for mid in audio_ids] if audio_ids else []
+    if any(p.suffix.lower() not in {".mp4",".mov",".mkv",".webm",".avi",".m4v"} for p in videos):
+        raise ValueError("Every episode clip must be a video file.")
+    if any(p.suffix.lower() not in {".wav",".mp3",".m4a",".aac",".flac"} for p in audios):
+        raise ValueError("Every dialogue audio item must be an audio file.")
+    ffmpeg=shutil.which("ffmpeg")
+    if not ffmpeg: raise RuntimeError("FFmpeg is not installed or not available on PATH.")
+    folder=root/"exports"; folder.mkdir(parents=True,exist_ok=True)
+    dest=folder/("episode_"+datetime.now().strftime("%Y%m%d_%H%M%S")+"_"+uuid.uuid4().hex[:4]+".mp4")
+    with tempfile.TemporaryDirectory(prefix="vd_episode_") as temp:
+        temp_path=Path(temp)
+        video_list=temp_path/"videos.txt"
+        def concat_line(path):
+            value=str(path.resolve()).replace("\\","/")
+            value=value.replace("'","'\\\\''")
+            return "file '"+value+"'"
+        video_list.write_text("\n".join(concat_line(p) for p in videos)+"\n",encoding="utf-8")
+        if audios:
+            audio_list=temp_path/"audio.txt"
+            audio_list.write_text("\n".join(concat_line(p) for p in audios)+"\n",encoding="utf-8")
+            joined_audio=temp_path/"dialogue.wav"
+            ap=subprocess.run([ffmpeg,"-y","-f","concat","-safe","0","-i",str(audio_list),"-c:a","pcm_s16le",str(joined_audio)],capture_output=True,text=True,timeout=7200)
+            if ap.returncode or not joined_audio.is_file(): raise RuntimeError("Could not concatenate dialogue audio: "+(ap.stderr or "")[-800:])
+            proc=subprocess.run([ffmpeg,"-y","-f","concat","-safe","0","-i",str(video_list),"-i",str(joined_audio),"-map","0:v:0","-map","1:a:0","-c:v","libx264","-preset","veryfast","-crf","20","-c:a","aac","-b:a","192k","-shortest","-movflags","+faststart",str(dest)],capture_output=True,text=True,timeout=14400)
+        else:
+            proc=subprocess.run([ffmpeg,"-y","-f","concat","-safe","0","-i",str(video_list),"-c:v","libx264","-preset","veryfast","-crf","20","-c:a","aac","-b:a","192k","-movflags","+faststart",str(dest)],capture_output=True,text=True,timeout=14400)
+        if proc.returncode or not dest.is_file() or dest.stat().st_size<1000:
+            dest.unlink(missing_ok=True)
+            raise RuntimeError("FFmpeg episode export failed. Ensure clips have compatible streams and codecs. "+(proc.stderr or "")[-1200:])
+    record=_register_output(root,data,dest,"final-episode-export")
+    return {"export":record,"message":"Episode assembled in the supplied order. Original clips and audio were not changed."}
+
+
 def _tool_status_call(_args):
     return {"tools":_tool_status()}
 
@@ -482,11 +603,14 @@ TOOL_DEFS=[
  {"type":"function","function":{"name":"upload_reference_to_comfyui","description":"Upload an imported project character reference image to the local ComfyUI input folder. Use only images the user owns or has permission to use.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"media_id":{"type":"string"}},"required":["project_id","media_id"]}}},
  {"type":"function","function":{"name":"submit_comfyui_workflow","description":"Submit a saved ComfyUI API-format workflow to the local generation queue. The workflow can contain {{PROMPT}}, {{NEGATIVE_PROMPT}} and {{SEED}} placeholders. Node overrides must use existing node IDs and input names.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"workflow_name":{"type":"string"},"prompt":{"type":"string"},"negative_prompt":{"type":"string"},"seed":{"type":"integer"},"overrides":{"type":"object"}},"required":["project_id","workflow_name","prompt"]}}},
  {"type":"function","function":{"name":"get_comfyui_job","description":"Check a local ComfyUI job and copy finished image/video/audio outputs into the project.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"prompt_id":{"type":"string"}},"required":["project_id","prompt_id"]}}},
+ {"type":"function","function":{"name":"generate_voice_line","description":"Generate one local dialogue WAV file using the configured Piper voice model. This is ordinary TTS, not voice cloning.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"text":{"type":"string"}},"required":["project_id","text"]}}},
+ {"type":"function","function":{"name":"musetalk_lip_sync","description":"Run the configured local MuseTalk v1.5 inference environment on one imported video and one imported dialogue audio file, then save the lip-synced MP4 into the project.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"video_media_id":{"type":"string"},"audio_media_id":{"type":"string"}},"required":["project_id","video_media_id","audio_media_id"]}}},
+ {"type":"function","function":{"name":"assemble_episode","description":"Assemble imported video clips in the supplied order into a final MP4 with FFmpeg. Optionally supply one dialogue audio file per clip in the same order.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"video_media_ids":{"type":"array","items":{"type":"string"}},"audio_media_ids":{"type":"array","items":{"type":"string"}}},"required":["project_id","video_media_ids"]}}},
  {"type":"function","function":{"name":"open_tool","description":"Open one of the installed editor, dubbing, voice or generation tools. This only opens a configured app or source folder; it does not silently install software.","parameters":{"type":"object","properties":{"tool_id":{"type":"string","enum":["opencut","opencut-classic","opendub","voicestudio","ltx-desktop","comfyui","musetalk"]}},"required":["tool_id"]}}}
 ]
 FUNCTIONS={"list_projects":_project_list,"get_project_details":_project_details,"get_tool_status":_tool_status_call,
            "inspect_media":_probe_media,"extract_audio":_extract_audio,"transcribe_media":_transcribe,
-           "detect_scenes":_detect_scenes,"open_tool":_open_tool,"list_characters":_list_characters,"create_character_profile":_create_character,"save_shot_list":_save_shot_list,"extract_frame":_extract_frame,"create_contact_sheet":_create_contact_sheet,"create_proxy":_create_proxy,"trim_clip":_trim_clip,"normalize_audio":_normalize_audio,"comfyui_status":_comfyui_status,"list_comfyui_workflows":_list_comfyui_workflows,"upload_reference_to_comfyui":_upload_reference_to_comfyui,"submit_comfyui_workflow":_submit_comfyui_workflow,"get_comfyui_job":_get_comfyui_job}
+           "detect_scenes":_detect_scenes,"open_tool":_open_tool,"list_characters":_list_characters,"create_character_profile":_create_character,"save_shot_list":_save_shot_list,"extract_frame":_extract_frame,"create_contact_sheet":_create_contact_sheet,"create_proxy":_create_proxy,"trim_clip":_trim_clip,"normalize_audio":_normalize_audio,"comfyui_status":_comfyui_status,"list_comfyui_workflows":_list_comfyui_workflows,"upload_reference_to_comfyui":_upload_reference_to_comfyui,"submit_comfyui_workflow":_submit_comfyui_workflow,"get_comfyui_job":_get_comfyui_job,"generate_voice_line":_generate_voice_line,"musetalk_lip_sync":_lip_sync_with_musetalk,"assemble_episode":_assemble_episode}
 
 def _call_ollama(messages, model, url):
     payload={"model":model,"messages":messages,"tools":TOOL_DEFS,"stream":False,"options":{"temperature":0.25}}
