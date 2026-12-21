@@ -22,3 +22,6 @@ This list is not a substitute for checking each project's current LICENSE, NOTIC
 ## Why submodules?
 
 A submodule pins an exact upstream commit and keeps the original project history. It avoids silently mixing unrelated build systems and lets each project keep its own dependencies and release process.
+
+| ComfyUI | https://github.com/Comfy-Org/ComfyUI | Downloaded separately by install-ai-tools.bat | Local workflow engine |
+| MuseTalk | https://github.com/TMElyralab/MuseTalk | Downloaded separately by install-ai-tools.bat | Audio-driven lip-sync |
