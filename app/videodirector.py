@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
+import agent
 
 ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
 RESOURCE_ROOT = Path(getattr(sys, "_MEIPASS", ROOT))
@@ -32,6 +33,7 @@ def tool_status():
         rows.append({"id":key,"name":name,"role":role,"source_present":present,
                      "path":str(path),"state":"source-ready" if present else "not-downloaded",
                      "launch_configured":bool(os.environ.get("VD_LAUNCH_"+key.upper().replace("-","_")))})
+    rows.extend(agent._tool_status())
     return rows
 
 def projects_list():
@@ -76,31 +78,41 @@ def launch_tool(key):
     name,path,role=TOOLS[key]
     configured=os.environ.get("VD_LAUNCH_"+key.upper().replace("-","_"))
     if configured:
-        # Commands are explicitly configured by the machine owner, not supplied by a web request.
         subprocess.Popen(configured, shell=True, cwd=str(path if path.exists() else ROOT))
         return {"ok":True,"mode":"configured-command","message":name+" launch command started"}
     if not path.exists(): return {"ok":False,"mode":"missing","message":"Run scripts\\setup-tools.bat first to download the source."}
-    if os.name=="nt":
-        os.startfile(str(path))
-    elif sys.platform=="darwin":
-        subprocess.Popen(["open",str(path)])
-    else:
-        subprocess.Popen(["xdg-open",str(path)])
+    if os.name=="nt": os.startfile(str(path))
+    elif sys.platform=="darwin": subprocess.Popen(["open",str(path)])
+    else: subprocess.Popen(["xdg-open",str(path)])
     return {"ok":True,"mode":"source-folder","message":"Opened the original source folder. Build/install the upstream app using its own README."}
 
 class Handler(BaseHTTPRequestHandler):
-    server_version="VideoDirectorLocal/0.1"
+    server_version="VideoDirectorLocal/0.2"
     def log_message(self,*args): pass
     def send_json(self,obj,status=200):
-        body=json.dumps(obj).encode()
+        body=json.dumps(obj,ensure_ascii=False).encode()
         self.send_response(status); self.send_header("Content-Type","application/json; charset=utf-8")
-        self.send_header("Content-Length",str(len(body))); self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(body)
+        self.send_header("Content-Length",str(len(body))); self.send_header("Cache-Control","no-store"); self.send_header("X-Content-Type-Options","nosniff"); self.end_headers(); self.wfile.write(body)
+    def read_body(self,limit=2*1024*1024):
+        length=int(self.headers.get("Content-Length","0"))
+        if length<0 or length>limit: raise ValueError("Request body too large")
+        return self.rfile.read(length)
     def do_GET(self):
         u=urlparse(self.path)
         if u.path=="/api/status":
-            self.send_json({"ok":True,"app":"VideoDirector AI","version":"0.1.0","tools":tool_status(),"projects":projects_list(),"ffmpeg":bool(shutil.which("ffmpeg")),"ffprobe":bool(shutil.which("ffprobe"))}); return
+            self.send_json({"ok":True,"app":"VideoDirector AI","version":"0.2.0","tools":tool_status(),"projects":projects_list(),"ffmpeg":bool(shutil.which("ffmpeg")),"ffprobe":bool(shutil.which("ffprobe"))}); return
         if u.path=="/api/projects":
             self.send_json({"projects":projects_list()}); return
+        if u.path=="/api/chats":
+            self.send_json({"chats":agent.list_chats()}); return
+        if u.path.startswith("/api/chats/"):
+            try: self.send_json({"chat":agent.get_chat(u.path.rsplit("/",1)[-1])})
+            except ValueError as e: self.send_json({"error":str(e)},404)
+            return
+        if u.path=="/api/settings":
+            self.send_json({"settings":agent.get_settings(),"ollama":agent.ollama_models()}); return
+        if u.path=="/api/models":
+            self.send_json(agent.ollama_models()); return
         if u.path.startswith("/api/projects/"):
             pid=u.path.split("/")[-1]
             try:
@@ -115,48 +127,57 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8"); self.send_header("Content-Length",str(len(html))); self.end_headers(); self.wfile.write(html); return
         self.send_json({"error":"Not found"},404)
     def do_POST(self):
-        u=urlparse(self.path); length=int(self.headers.get("Content-Length","0"))
-        if length>8*1024*1024*1024: self.send_json({"error":"File too large"},413); return
+        u=urlparse(self.path)
         try:
             if u.path.startswith("/api/projects/") and u.path.endswith("/media"):
                 pid=u.path.split("/")[-2]; p=safe_project(pid); f=p/"project.json"; d=read_json(f,None)
                 if d is None: self.send_json({"error":"Project not found"},404); return
                 name=parse_qs(u.query).get("name",["video.mp4"])[0]
-                name=Path(name.replace("\\\\","/")).name
+                name=Path(name.replace("\\","/")).name
                 ext=Path(name).suffix.lower()
                 if ext not in {".mp4",".mov",".mkv",".webm",".avi",".m4v",".mp3",".wav",".m4a",".aac",".flac",".srt"}:
                     self.send_json({"error":"Unsupported media type"},415); return
-                if length <= 0: self.send_json({"error":"Empty upload"},400); return
-                if length > 20 * 1024 * 1024 * 1024: self.send_json({"error":"File exceeds the 20 GB upload limit"},413); return
+                length=int(self.headers.get("Content-Length","0"))
+                if length<=0: self.send_json({"error":"Empty upload"},400); return
+                if length>20*1024*1024*1024: self.send_json({"error":"File exceeds the 20 GB upload limit"},413); return
                 dest=p/"media"/("audio" if ext in {".mp3",".wav",".m4a",".aac",".flac"} else "originals")
                 dest.mkdir(parents=True,exist_ok=True)
-                target=dest/(uuid.uuid4().hex[:8]+"_"+name)
-                remaining=length
+                target=dest/(uuid.uuid4().hex[:8]+"_"+name); remaining=length
                 with target.open("wb") as out:
                     while remaining:
                         chunk=self.rfile.read(min(1024*1024,remaining))
                         if not chunk: raise IOError("Upload ended before all bytes arrived")
                         out.write(chunk); remaining-=len(chunk)
-                item={"id":uuid.uuid4().hex[:10],"name":name,"relative_path":str(target.relative_to(p)).replace("\\\\","/"),"size_bytes":length,"added_at":now(),**inspect_media(target)}
+                item={"id":uuid.uuid4().hex[:10],"name":name,"relative_path":str(target.relative_to(p)).replace("\\","/"),"size_bytes":length,"added_at":now(),**inspect_media(target)}
                 d.setdefault("media",[]).append(item); d["updated_at"]=now()
                 f.write_text(json.dumps(d,indent=2),encoding="utf-8")
                 self.send_json({"ok":True,"media":item}); return
-            raw=self.rfile.read(length)
             if u.path=="/api/projects":
-                d=json.loads(raw or b"{}"); self.send_json(create_project(d.get("name",""))); return
+                d=json.loads(self.read_body() or b"{}"); self.send_json(create_project(d.get("name",""))); return
             if u.path.startswith("/api/projects/") and u.path.endswith("/notes"):
                 pid=u.path.split("/")[-2]; p=safe_project(pid); f=p/"project.json"; d=read_json(f,None)
                 if d is None: self.send_json({"error":"Project not found"},404); return
-                d["notes"]=json.loads(raw or b"{}").get("notes","")[:20000]; d["updated_at"]=now()
+                d["notes"]=json.loads(self.read_body() or b"{}").get("notes","")[:20000]; d["updated_at"]=now()
                 f.write_text(json.dumps(d,indent=2),encoding="utf-8"); self.send_json({"ok":True}); return
+            if u.path=="/api/chats":
+                self.send_json({"chat":agent.new_chat()}); return
+            if u.path=="/api/chat":
+                body=json.loads(self.read_body(256*1024) or b"{}")
+                result=agent.chat(body.get("chat_id"),body.get("message",""))
+                self.send_json(result); return
+            if u.path=="/api/settings":
+                body=json.loads(self.read_body() or b"{}")
+                self.send_json({"settings":agent.save_settings(body)}); return
             if u.path.startswith("/api/tools/") and u.path.endswith("/launch"):
                 key=u.path.split("/")[-2]; self.send_json(launch_tool(key)); return
             self.send_json({"error":"Not found"},404)
         except (ValueError,json.JSONDecodeError) as e: self.send_json({"error":str(e)},400)
+        except RuntimeError as e: self.send_json({"error":str(e)},503)
         except Exception as e: self.send_json({"error":str(e)[:500]},500)
 
 def main():
     PROJECTS.mkdir(parents=True,exist_ok=True)
+    (DATA/"chats").mkdir(parents=True,exist_ok=True)
     host=os.environ.get("VIDEODIRECTOR_HOST","127.0.0.1")
     port=int(os.environ.get("VIDEODIRECTOR_PORT","8765"))
     print(f"VideoDirector AI running at http://{host}:{port}")
