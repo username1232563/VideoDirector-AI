@@ -110,11 +110,21 @@ def _download(url: str, dest: Path, label: str):
 def _python_launcher(version="3.11"):
     launcher = shutil.which("py")
     if launcher:
-        return [launcher, "-" + version]
-    python = shutil.which("python")
-    if python:
-        return [python]
-    raise RuntimeError("Python is not installed or not available on PATH. Install Python " + version + " and try again.")
+        command = [launcher, "-" + version]
+    else:
+        python = shutil.which("python")
+        if not python:
+            raise RuntimeError("Python " + version + " is required. Install it and retry from the in-app Setup Center.")
+        command = [python]
+    try:
+        check = subprocess.run(command + ["-c", "import sys; print(str(sys.version_info.major)+'.'+str(sys.version_info.minor))"],
+                               capture_output=True, text=True, timeout=20)
+        actual = check.stdout.strip()
+    except Exception as exc:
+        raise RuntimeError("Could not verify Python " + version + ": " + str(exc))
+    if check.returncode or actual != version:
+        raise RuntimeError("This setup requires Python " + version + ". Detected " + (actual or "an unavailable Python runtime") + ".")
+    return command
 
 
 def _install_piper():
