@@ -1,5 +1,5 @@
 from __future__ import annotations
-import json, os, sys, tempfile, subprocess, shutil, urllib.request, urllib.error, uuid
+import json, os, sys, time, tempfile, subprocess, shutil, urllib.request, urllib.error, uuid
 from urllib.parse import urlparse, urlencode
 from pathlib import Path
 from datetime import datetime, timezone
@@ -482,7 +482,7 @@ def _assemble_episode(args):
             joined_audio=temp_path/"dialogue.wav"
             ap=subprocess.run([ffmpeg,"-y","-f","concat","-safe","0","-i",str(audio_list),"-c:a","pcm_s16le",str(joined_audio)],capture_output=True,text=True,timeout=7200)
             if ap.returncode or not joined_audio.is_file(): raise RuntimeError("Could not concatenate dialogue audio: "+(ap.stderr or "")[-800:])
-            proc=subprocess.run([ffmpeg,"-y","-f","concat","-safe","0","-i",str(video_list),"-i",str(joined_audio),"-map","0:v:0","-map","1:a:0","-c:v","libx264","-preset","veryfast","-crf","20","-c:a","aac","-b:a","192k","-shortest","-movflags","+faststart",str(dest)],capture_output=True,text=True,timeout=14400)
+            proc=subprocess.run([ffmpeg,"-y","-f","concat","-safe","0","-i",str(video_list),"-i",str(joined_audio),"-map","0:v:0","-map","1:a:0","-c:v","libx264","-preset","veryfast","-crf","20","-af","apad","-c:a","aac","-b:a","192k","-shortest","-movflags","+faststart",str(dest)],capture_output=True,text=True,timeout=14400)
         else:
             proc=subprocess.run([ffmpeg,"-y","-f","concat","-safe","0","-i",str(video_list),"-c:v","libx264","-preset","veryfast","-crf","20","-c:a","aac","-b:a","192k","-movflags","+faststart",str(dest)],capture_output=True,text=True,timeout=14400)
         if proc.returncode or not dest.is_file() or dest.stat().st_size<1000:
