@@ -15,7 +15,7 @@ A local-first video production workspace that brings together established open-s
 3. Double-click `scripts\\start.bat`.
 4. The dashboard opens at `http://127.0.0.1:8765`. Use **Setup center** inside the app to install the Norwegian Piper voice and MuseTalk locally. Setup progress and logs stay inside the app; no external setup page or separate installer window is opened.
 
-The workspace itself does not require an account or login. It runs as a local service bound to `127.0.0.1`. For the full video pipeline, install Git, Python 3.10/3.11 and FFmpeg as described in the setup center. ComfyUI and its video workflow/models remain a separate prerequisite.
+The workspace does not require an account or login. The Windows EXE opens its dashboard in one embedded desktop window. On first launch, the app downloads the official NVIDIA ComfyUI portable runtime into its private data folder and starts it as a hidden child process; you do not open or manage ComfyUI separately. This first download needs internet access and substantial free disk space.
 
 ## Included upstream source repositories
 
@@ -41,7 +41,7 @@ Run `git submodule update --init --recursive` to populate the folders after a no
 
 ## In-app local setup
 
-The Setup Center installs Piper TTS and a Norwegian Bokmål voice, runs a real speech-generation smoke test, and can prepare MuseTalk in an isolated Python 3.10 environment with its upstream model downloader. It stores detected paths in local settings and reports progress/errors inside the app. MuseTalk's Windows/PyTorch/MMCV dependency chain is hardware- and Python-sensitive; setup reports a compatibility failure rather than falsely marking it ready. Model downloads can be several gigabytes.
+The app-managed runtime installs and starts ComfyUI in the background. The Setup Center also installs Piper TTS and a Norwegian Bokmål voice, runs a real speech-generation smoke test, and can prepare MuseTalk in an isolated Python 3.10 environment with its upstream model downloader. It stores detected paths in local settings and reports progress/errors inside the app. MuseTalk's Windows/PyTorch/MMCV dependency chain is hardware- and Python-sensitive; setup reports a compatibility failure rather than falsely marking it ready. Model downloads can be several gigabytes.
 
 ## AI Director and character continuity
 
@@ -51,7 +51,7 @@ Project character profiles keep fixed visual identity details, reference image I
 
 ## Integration boundaries
 
-OpenCut, OpenDub, VoiceStudio, LTX Desktop and MuseTalk remain separate upstream applications with their own dependencies and project formats. OpenCut/OpenDub/VoiceStudio/LTX are currently launched through documented handoffs; MuseTalk has a callable inference adapter but requires its own environment and model weights. Piper has a callable TTS adapter but requires a selected voice model. These tools are not silently installed with model weights. ComfyUI API workflow submission is integrated, but a suitable API-format workflow and its custom nodes/models must already be installed. The app does not yet provide a universal one-click script-to-video pipeline.
+OpenCut, OpenDub, VoiceStudio, LTX Desktop and MuseTalk remain separate upstream applications with their own dependencies and project formats. OpenCut/OpenDub/VoiceStudio/LTX are currently launched through documented handoffs; MuseTalk has a callable inference adapter but requires its own environment and model weights. Piper has a callable TTS adapter but requires a selected voice model. These tools are not silently installed with model weights. ComfyUI itself is now app-managed, but a suitable API-format video workflow, its custom nodes, and the required video model weights still need to be provisioned before video generation can work end to end. The app does not yet provide a universal one-click script-to-video pipeline.
 
 See [docs/AUTONOMOUS_EPISODE_DIRECTOR.md](docs/AUTONOMOUS_EPISODE_DIRECTOR.md) for the plain-language episode workflow, prerequisites and verified limitations. Also see [docs/AI_TOOLS.md](docs/AI_TOOLS.md), [docs/CHARACTER_VOICE_VIDEO_PIPELINE.md](docs/CHARACTER_VOICE_VIDEO_PIPELINE.md), [UPSTREAM.md](UPSTREAM.md), [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md), and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
