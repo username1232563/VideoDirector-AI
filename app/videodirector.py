@@ -134,12 +134,12 @@ class Handler(BaseHTTPRequestHandler):
                 name=parse_qs(u.query).get("name",["video.mp4"])[0]
                 name=Path(name.replace("\\","/")).name
                 ext=Path(name).suffix.lower()
-                if ext not in {".mp4",".mov",".mkv",".webm",".avi",".m4v",".mp3",".wav",".m4a",".aac",".flac",".srt",".png",".jpg",".jpeg",".webp"}:
+                if ext not in {".mp4",".mov",".mkv",".webm",".avi",".m4v",".mp3",".wav",".m4a",".aac",".flac",".srt",".png",".jpg",".jpeg",".webp",".json"}:
                     self.send_json({"error":"Unsupported media type"},415); return
                 length=int(self.headers.get("Content-Length","0"))
                 if length<=0: self.send_json({"error":"Empty upload"},400); return
                 if length>20*1024*1024*1024: self.send_json({"error":"File exceeds the 20 GB upload limit"},413); return
-                dest=p/"references" if ext in {".png",".jpg",".jpeg",".webp"} else p/"media"/("audio" if ext in {".mp3",".wav",".m4a",".aac",".flac"} else "originals")
+                dest=p/"workflows" if ext==".json" else p/"references" if ext in {".png",".jpg",".jpeg",".webp"} else p/"media"/("audio" if ext in {".mp3",".wav",".m4a",".aac",".flac"} else "originals")
                 dest.mkdir(parents=True,exist_ok=True)
                 target=dest/(uuid.uuid4().hex[:8]+"_"+name); remaining=length
                 with target.open("wb") as out:
@@ -147,7 +147,19 @@ class Handler(BaseHTTPRequestHandler):
                         chunk=self.rfile.read(min(1024*1024,remaining))
                         if not chunk: raise IOError("Upload ended before all bytes arrived")
                         out.write(chunk); remaining-=len(chunk)
-                item={"id":uuid.uuid4().hex[:10],"name":name,"relative_path":str(target.relative_to(p)).replace("\\","/"),"size_bytes":length,"added_at":now(),**inspect_media(target)}
+                if ext==".json":
+                    try:
+                        obj=json.loads(target.read_text(encoding="utf-8"))
+                        prompt=obj.get("prompt",obj)
+                        if not isinstance(prompt,dict) or not prompt or not all(isinstance(v,dict) and "class_type" in v for v in prompt.values()):
+                            raise ValueError("Upload a ComfyUI API-format workflow JSON, not the regular canvas export.")
+                    except Exception as e:
+                        target.unlink(missing_ok=True)
+                        raise ValueError(str(e))
+                    metadata={"metadata_status":"comfyui-api-workflow"}
+                else:
+                    metadata=inspect_media(target)
+                item={"id":uuid.uuid4().hex[:10],"name":name,"relative_path":str(target.relative_to(p)).replace("\\\\","/"),"size_bytes":length,"added_at":now(),**metadata}
                 d.setdefault("media",[]).append(item); d["updated_at"]=now()
                 f.write_text(json.dumps(d,indent=2),encoding="utf-8")
                 self.send_json({"ok":True,"media":item}); return
