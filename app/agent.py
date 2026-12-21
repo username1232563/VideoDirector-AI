@@ -74,7 +74,12 @@ def _tool_status():
         p=base/path
         out.append({"id":key,"name":name,"role":role,"installed":p.exists() and any(p.iterdir()) if p.exists() else False,
                     "path":str(p),"launch_configured":bool(os.environ.get("VD_LAUNCH_"+key.upper().replace("-","_")))})
+    try:
+        _comfyui_request("/system_stats",timeout=2)
+        comfy_online=True
+    except Exception: comfy_online=False
     out += [
+      {"id":"comfyui-api","name":"ComfyUI API","role":"local-workflow-generation","installed":comfy_online,"path":get_settings()["comfyui_url"],"launch_configured":False},
       {"id":"ollama","name":"Ollama / Qwen","role":"local-agent-model","installed":ollama_models()["online"],"path":get_settings()["ollama_url"],"launch_configured":False},
       {"id":"ffmpeg","name":"FFmpeg","role":"media-processing","installed":bool(shutil.which("ffmpeg")),"path":shutil.which("ffmpeg") or ""},
       {"id":"faster-whisper","name":"faster-whisper","role":"transcription","installed":_has_module("faster_whisper"),"path":"Python package"},
