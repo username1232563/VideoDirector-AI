@@ -38,7 +38,7 @@ Run `git submodule update --init --recursive` to populate the folders after a no
 - Keeps local chat history and sends project context to a Qwen model through Ollama.
 - Lets Qwen call an allowlisted set of local tools when relevant: inspect projects/media, extract audio and frames, create contact sheets and proxies, trim clips, normalize audio, transcribe speech, detect scenes, manage character bibles and save shot lists.
 - Connects to the local ComfyUI API to submit imported workflows, check jobs and copy generated outputs into the project.
-- Generates local dialogue WAV files through Piper when a voice model is configured; runs MuseTalk v1.5 through a separately configured Python environment; and assembles ordered clips into MP4 exports with FFmpeg.
+- Runs a saved shot list through ComfyUI scene generation, Piper dialogue, MuseTalk lip-sync when configured (or audio muxing), and FFmpeg export using the `render_episode` tool.
 - Shows tool availability and opens installed upstream applications or their source folders.
 
 ## AI Director and character continuity
