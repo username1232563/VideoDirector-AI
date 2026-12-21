@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json, os, subprocess, shutil, urllib.request, urllib.error, uuid
+from urllib.parse import urlparse
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -28,7 +29,8 @@ def save_settings(data):
     for k in allowed:
         if k in data: old[k] = data[k]
     old["ollama_url"] = str(old["ollama_url"]).rstrip("/")
-    if not old["ollama_url"].startswith(("http://127.0.0.1", "http://localhost", "http://[::1]")):
+    parsed=urlparse(old["ollama_url"])
+    if parsed.scheme!="http" or parsed.hostname not in {"127.0.0.1","localhost","::1"} or parsed.username or parsed.password:
         raise ValueError("Ollama must use a local loopback address.")
     SETTINGS.parent.mkdir(parents=True, exist_ok=True)
     SETTINGS.write_text(json.dumps(old, indent=2), encoding="utf-8")
@@ -181,21 +183,24 @@ def _transcribe(args):
     if not item: raise ValueError("Media item not found")
     source=(p/item["relative_path"]).resolve()
     if p not in source.parents or not source.is_file(): raise ValueError("Media path is invalid")
-    try: from faster_whisper import WhisperModel
-    except Exception: raise RuntimeError("faster-whisper is not installed. Install it from the optional AI tools setup.")
     model_name=args.get("model_size","small")
     if model_name not in {"tiny","base","small","medium"}: model_name="small"
-    model=WhisperModel(model_name, device="auto", compute_type="int8")
-    segments,info=model.transcribe(str(source), vad_filter=True)
-    rows=[{"start":round(s.start,3),"end":round(s.end,3),"text":s.text.strip()} for s in segments]
-    srt=[]
-    def stamp(t):
-        ms=int(t*1000); h,ms=divmod(ms,3600000); m,ms=divmod(ms,60000); sec,ms=divmod(ms,1000)
-        return f"{h:02}:{m:02}:{sec:02},{ms:03}"
-    for i,s in enumerate(rows,1): srt += [str(i),stamp(s["start"])+" --> "+stamp(s["end"]),s["text"],""]
-    dest=p/"subtitles"/(Path(item["name"]).stem+".srt"); dest.parent.mkdir(exist_ok=True)
-    dest.write_text("\n".join(srt),encoding="utf-8")
-    return {"language":info.language,"language_probability":round(info.language_probability,3),"segments":rows,"subtitle_file":str(dest.relative_to(p)).replace("\\","/")}
+    dest=p/"subtitles"/(Path(item["name"]).stem+".srt")
+    if dest.exists(): dest=dest.with_name(dest.stem+"_"+uuid.uuid4().hex[:6]+".srt")
+    worker=Path(__file__).resolve().parents[1]/"scripts"/"transcribe.py"
+    if not worker.is_file(): raise RuntimeError("Transcription worker is missing from the installation.")
+    if getattr(sys,"frozen",False):
+        py=shutil.which("py") or shutil.which("python")
+        if not py: raise RuntimeError("Install Python 3 and faster-whisper to enable local transcription.")
+        cmd=[py,"-3",str(worker),str(source),model_name,str(dest)] if Path(py).name.lower()=="py.exe" or Path(py).name.lower()=="py" else [py,str(worker),str(source),model_name,str(dest)]
+    else:
+        cmd=[sys.executable,str(worker),str(source),model_name,str(dest)]
+    proc=subprocess.run(cmd,capture_output=True,text=True,timeout=7200)
+    if proc.returncode: raise RuntimeError((proc.stderr or proc.stdout)[-1000:])
+    try: result=json.loads(proc.stdout.strip().splitlines()[-1])
+    except Exception: raise RuntimeError("Transcription worker returned an invalid result: "+proc.stdout[-500:])
+    result["subtitle_file"]=str(dest.relative_to(p)).replace("\\","/")
+    return result
 
 def _detect_scenes(args):
     p,d=_project(args["project_id"])
