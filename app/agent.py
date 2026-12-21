@@ -58,6 +58,14 @@ def _project(project_id):
     if data is None: raise ValueError("Project not found")
     return root,data
 
+def _piper_runtime_available():
+    py=shutil.which("py") if getattr(sys,"frozen",False) else sys.executable
+    if not py: py=shutil.which("python")
+    if not py: return False
+    cmd=[py,"-3","-c","import piper"] if Path(py).name.lower() in {"py","py.exe"} else [py,"-c","import piper"]
+    try: return subprocess.run(cmd,capture_output=True,timeout=15).returncode==0
+    except Exception: return False
+
 def _tool_status():
     base=Path(__file__).resolve().parents[1]
     defs=[
@@ -79,7 +87,7 @@ def _tool_status():
         comfy_online=True
     except Exception: comfy_online=False
     out += [
-      {"id":"piper","name":"Piper TTS","role":"local-text-to-speech","installed":_has_module("piper") and bool(get_settings().get("piper_model_path")) and Path(get_settings()["piper_model_path"]).is_file(),"path":get_settings().get("piper_model_path","")},
+      {"id":"piper","name":"Piper TTS","role":"local-text-to-speech","installed":_piper_runtime_available() and bool(get_settings().get("piper_model_path")) and Path(get_settings()["piper_model_path"]).is_file(),"path":get_settings().get("piper_model_path","")},
       {"id":"musetalk-config","name":"MuseTalk inference setup","role":"local-lip-sync","installed":all(bool(get_settings().get(k)) and Path(get_settings()[k]).exists() for k in ("musetalk_dir","musetalk_python","musetalk_unet","musetalk_unet_config","musetalk_whisper_dir")),"path":get_settings().get("musetalk_dir","")},
       {"id":"comfyui-api","name":"ComfyUI API","role":"local-workflow-generation","installed":comfy_online,"path":get_settings()["comfyui_url"],"launch_configured":False},
       {"id":"ollama","name":"Ollama / Qwen","role":"local-agent-model","installed":ollama_models()["online"],"path":get_settings()["ollama_url"],"launch_configured":False},
