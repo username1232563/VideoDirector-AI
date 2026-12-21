@@ -1,6 +1,6 @@
 from __future__ import annotations
 import json, os, subprocess, shutil, urllib.request, urllib.error, uuid
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlencode
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -19,19 +19,23 @@ def _read(path, default):
 
 def get_settings():
     d = _read(SETTINGS, {})
-    return {"model": d.get("model", "qwen3:8b"), "ollama_url": d.get("ollama_url", OLLAMA),
+    return {"model": d.get("model", "qwen3:8b"), "ollama_url": d.get("ollama_url", OLLAMA), "comfyui_url": d.get("comfyui_url", os.environ.get("COMFYUI_HOST", "http://127.0.0.1:8188")),
             "auto_tools": bool(d.get("auto_tools", True)), "theme": d.get("theme", "midnight"),
             "accent": d.get("accent", "violet")}
 
 def save_settings(data):
     old = get_settings()
-    allowed = {"model", "ollama_url", "auto_tools", "theme", "accent"}
+    allowed = {"model", "ollama_url", "comfyui_url", "auto_tools", "theme", "accent"}
     for k in allowed:
         if k in data: old[k] = data[k]
     old["ollama_url"] = str(old["ollama_url"]).rstrip("/")
     parsed=urlparse(old["ollama_url"])
     if parsed.scheme!="http" or parsed.hostname not in {"127.0.0.1","localhost","::1"} or parsed.username or parsed.password:
         raise ValueError("Ollama must use a local loopback address.")
+    parsed_comfy=urlparse(str(old["comfyui_url"]).rstrip("/"))
+    if parsed_comfy.scheme!="http" or parsed_comfy.hostname not in {"127.0.0.1","localhost","::1"} or parsed_comfy.username or parsed_comfy.password:
+        raise ValueError("ComfyUI must use a local loopback address.")
+    old["comfyui_url"]=str(old["comfyui_url"]).rstrip("/")
     SETTINGS.parent.mkdir(parents=True, exist_ok=True)
     SETTINGS.write_text(json.dumps(old, indent=2), encoding="utf-8")
     return old
@@ -145,6 +149,139 @@ def _save_shot_list(args):
     dest.write_text(json.dumps(result,indent=2,ensure_ascii=False),encoding="utf-8")
     return {"saved_to":"scripts/shotlist.json","scene_count":len(clean),"shot_list":result}
 
+
+def _comfyui_request(path, payload=None, timeout=20):
+    base=get_settings()["comfyui_url"]
+    data=None if payload is None else json.dumps(payload).encode("utf-8")
+    headers={"Accept":"application/json"}
+    if data is not None: headers["Content-Type"]="application/json"
+    req=urllib.request.Request(base+path,data=data,headers=headers)
+    try:
+        with urllib.request.urlopen(req,timeout=timeout) as response:
+            raw=response.read()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        detail=e.read().decode("utf-8","replace")[:700]
+        raise RuntimeError("ComfyUI returned an error: "+detail)
+    except Exception as e:
+        raise RuntimeError("Cannot reach local ComfyUI at "+base+". Start ComfyUI with its local API enabled. "+str(e)[:250])
+
+def _comfyui_status(_args):
+    stats=_comfyui_request("/system_stats")
+    queue=_comfyui_request("/queue")
+    return {"online":True,"system":stats,"queue_running":len(queue.get("queue_running",[])),"queue_pending":len(queue.get("queue_pending",[]))}
+
+def _list_comfyui_workflows(args):
+    root,data=_project(args["project_id"])
+    folder=root/"workflows"
+    folder.mkdir(parents=True,exist_ok=True)
+    files=[]
+    for f in sorted(folder.glob("*.json")):
+        try:
+            obj=json.loads(f.read_text(encoding="utf-8"))
+            prompt=obj.get("prompt",obj)
+            valid=isinstance(prompt,dict) and bool(prompt) and all(isinstance(v,dict) and "class_type" in v for v in prompt.values())
+        except Exception: valid=False
+        files.append({"name":f.name,"api_format_valid":valid,"size_bytes":f.stat().st_size})
+    return {"workflows":files,"note":"Only ComfyUI API-format workflow JSON can be submitted."}
+
+def _replace_placeholders(value, replacements):
+    if isinstance(value,str):
+        for key,repl in replacements.items(): value=value.replace(key,str(repl))
+        return value
+    if isinstance(value,list): return [_replace_placeholders(v,replacements) for v in value]
+    if isinstance(value,dict): return {k:_replace_placeholders(v,replacements) for k,v in value.items()}
+    return value
+
+def _submit_comfyui_workflow(args):
+    root,data=_project(args["project_id"])
+    name=Path(str(args["workflow_name"])).name
+    if not name.lower().endswith(".json"): name += ".json"
+    if name != str(args["workflow_name"]): raise ValueError("Invalid workflow filename.")
+    path=(root/"workflows"/name).resolve()
+    if root not in path.parents or not path.is_file(): raise ValueError("Workflow not found in this project.")
+    obj=json.loads(path.read_text(encoding="utf-8"))
+    prompt=obj.get("prompt",obj)
+    if not isinstance(prompt,dict) or not prompt or not all(isinstance(v,dict) and "class_type" in v for v in prompt.values()):
+        raise ValueError("This is not a ComfyUI API-format workflow. Export it using ComfyUI's API format.")
+    prompt=_replace_placeholders(prompt,{"{{PROMPT}}":args.get("prompt",""),"{{NEGATIVE_PROMPT}}":args.get("negative_prompt",""),"{{SEED}}":args.get("seed",-1)})
+    overrides=args.get("overrides",{})
+    if overrides and not isinstance(overrides,dict): raise ValueError("Overrides must map node IDs to input values.")
+    for node_id,values in overrides.items():
+        if node_id not in prompt or not isinstance(values,dict): raise ValueError("Invalid node override: "+str(node_id))
+        inputs=prompt[node_id].get("inputs",{})
+        for key,value in values.items():
+            if key not in inputs: raise ValueError("Node "+str(node_id)+" has no input named "+str(key))
+            if isinstance(value,(dict,list)): raise ValueError("Node input overrides must be simple values.")
+            inputs[key]=value
+    result=_comfyui_request("/prompt",{"prompt":prompt,"client_id":"videodirector-"+data["id"]},timeout=45)
+    prompt_id=result.get("prompt_id")
+    if not prompt_id: raise RuntimeError("ComfyUI did not return a prompt_id: "+json.dumps(result)[:500])
+    return {"prompt_id":prompt_id,"number":result.get("number"),"message":"Workflow submitted to the local ComfyUI queue. Use get_comfyui_job to check progress and import outputs."}
+
+def _get_comfyui_job(args):
+    root,data=_project(args["project_id"])
+    prompt_id=str(args["prompt_id"])
+    if len(prompt_id)>100 or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for c in prompt_id):
+        raise ValueError("Invalid ComfyUI prompt ID.")
+    history=_comfyui_request("/history/"+prompt_id,timeout=30)
+    job=history.get(prompt_id)
+    if not job:
+        queue=_comfyui_request("/queue")
+        def queued(row):
+            if isinstance(row,list): return len(row)>1 and str(row[1])==prompt_id
+            return isinstance(row,dict) and str(row.get("prompt_id",""))==prompt_id
+        running=any(queued(x) for x in queue.get("queue_running",[]))
+        pending=any(queued(x) for x in queue.get("queue_pending",[]))
+        return {"prompt_id":prompt_id,"status":"running" if running else "pending" if pending else "not-found-or-expired"}
+    outputs=job.get("outputs",{})
+    saved=[]
+    target=root/"media"/"generated"; target.mkdir(parents=True,exist_ok=True)
+    for node in outputs.values():
+        if not isinstance(node,dict): continue
+        for kind in ("images","gifs","videos","audio"):
+            for item in node.get(kind,[]) or []:
+                if not isinstance(item,dict) or not item.get("filename"): continue
+                filename=Path(str(item["filename"])).name
+                query=urlencode({"filename":filename,"subfolder":str(item.get("subfolder","")),"type":str(item.get("type","output"))})
+                request=urllib.request.Request(get_settings()["comfyui_url"]+"/view?"+query)
+                try:
+                    with urllib.request.urlopen(request,timeout=90) as response:
+                        dest=target/(uuid.uuid4().hex[:8]+"_"+filename)
+                        total=0
+                        with dest.open("wb") as out:
+                            while True:
+                                chunk=response.read(1024*1024)
+                                if not chunk: break
+                                total+=len(chunk)
+                                if total>2*1024*1024*1024: raise RuntimeError("Generated output exceeded 2 GB.")
+                                out.write(chunk)
+                    record={"id":uuid.uuid4().hex[:10],"name":filename,"relative_path":str(dest.relative_to(root)).replace("\\","/"),"size_bytes":dest.stat().st_size,"added_at":_now(),"metadata_status":"generated-by-comfyui"}
+                    data.setdefault("media",[]).append(record); saved.append(record)
+                except Exception as e:
+                    saved.append({"name":filename,"download_error":str(e)[:250]})
+    data["updated_at"]=_now()
+    (root/"project.json").write_text(json.dumps(data,indent=2,ensure_ascii=False),encoding="utf-8")
+    return {"prompt_id":prompt_id,"status":"completed","outputs":saved,"message":"Generated files were copied into the project without modifying source media."}
+
+def _upload_reference_to_comfyui(args):
+    root,data=_project(args["project_id"])
+    item=next((x for x in data.get("media",[]) if x.get("id")==args["media_id"]),None)
+    if not item: raise ValueError("Reference media item not found.")
+    source=(root/item["relative_path"]).resolve()
+    if root not in source.parents or not source.is_file() or source.suffix.lower() not in {".png",".jpg",".jpeg",".webp"}:
+        raise ValueError("Choose an imported image reference.")
+    if source.stat().st_size>25*1024*1024: raise ValueError("Reference image must be 25 MB or smaller.")
+    boundary="----VideoDirector"+uuid.uuid4().hex
+    filename=source.name.replace('"',"_")
+    head=(f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode()
+    body=head+source.read_bytes()+f"\r\n--{boundary}--\r\n".encode()
+    req=urllib.request.Request(get_settings()["comfyui_url"]+"/upload/image?type=input&overwrite=true",data=body,headers={"Content-Type":"multipart/form-data; boundary="+boundary})
+    try:
+        with urllib.request.urlopen(req,timeout=90) as response: result=json.loads(response.read())
+    except Exception as e: raise RuntimeError("Could not upload reference to ComfyUI: "+str(e)[:300])
+    return {"uploaded":True,"name":result.get("name"),"subfolder":result.get("subfolder",""),"type":result.get("type","input"),"workflow_hint":"Use the returned image name as the image input override for the reference-image node."}
+
 def _tool_status_call(_args):
     return {"tools":_tool_status()}
 
@@ -243,11 +380,17 @@ TOOL_DEFS=[
  {"type":"function","function":{"name":"list_characters","description":"List character bible profiles for a project. Use these to keep the same character identity between scenes.","parameters":{"type":"object","properties":{"project_id":{"type":"string"}},"required":["project_id"]}}},
  {"type":"function","function":{"name":"create_character_profile","description":"Create or update a project character bible. Preserve fixed_identity between scenes; outfits and scene events can vary. For real people, only proceed when the user confirms permission to use the likeness.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"name":{"type":"string"},"visual_description":{"type":"string"},"fixed_identity":{"type":"string"},"default_outfit":{"type":"string"},"voice_notes":{"type":"string"},"reference_media_ids":{"type":"array","items":{"type":"string"}},"consent_confirmed":{"type":"boolean"}},"required":["project_id","name","visual_description","fixed_identity","consent_confirmed"]}}},
  {"type":"function","function":{"name":"save_shot_list","description":"Save a shot list for a project. Each scene can change event, location, outfit and action while preserving the fixed identity of existing character profiles.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"scenes":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"event":{"type":"string"},"location":{"type":"string"},"characters":{"type":"array","items":{"type":"string"}},"outfit_changes":{"type":"string"},"action":{"type":"string"},"dialogue":{"type":"string"},"camera_notes":{"type":"string"}},"required":["title","event","characters","action"]}}},"required":["project_id","scenes"]}}},
+
+ {"type":"function","function":{"name":"comfyui_status","description":"Check the local ComfyUI API and queue status.","parameters":{"type":"object","properties":{},"required":[]}}},
+ {"type":"function","function":{"name":"list_comfyui_workflows","description":"List saved ComfyUI API-format workflow JSON files in the active project.","parameters":{"type":"object","properties":{"project_id":{"type":"string"}},"required":["project_id"]}}},
+ {"type":"function","function":{"name":"upload_reference_to_comfyui","description":"Upload an imported project character reference image to the local ComfyUI input folder. Use only images the user owns or has permission to use.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"media_id":{"type":"string"}},"required":["project_id","media_id"]}}},
+ {"type":"function","function":{"name":"submit_comfyui_workflow","description":"Submit a saved ComfyUI API-format workflow to the local generation queue. The workflow can contain {{PROMPT}}, {{NEGATIVE_PROMPT}} and {{SEED}} placeholders. Node overrides must use existing node IDs and input names.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"workflow_name":{"type":"string"},"prompt":{"type":"string"},"negative_prompt":{"type":"string"},"seed":{"type":"integer"},"overrides":{"type":"object"}},"required":["project_id","workflow_name","prompt"]}}},
+ {"type":"function","function":{"name":"get_comfyui_job","description":"Check a local ComfyUI job and copy finished image/video/audio outputs into the project.","parameters":{"type":"object","properties":{"project_id":{"type":"string"},"prompt_id":{"type":"string"}},"required":["project_id","prompt_id"]}}},
  {"type":"function","function":{"name":"open_tool","description":"Open one of the installed editor, dubbing, voice or generation tools. This only opens a configured app or source folder; it does not silently install software.","parameters":{"type":"object","properties":{"tool_id":{"type":"string","enum":["opencut","opencut-classic","opendub","voicestudio","ltx-desktop","comfyui","musetalk"]}},"required":["tool_id"]}}}
 ]
 FUNCTIONS={"list_projects":_project_list,"get_project_details":_project_details,"get_tool_status":_tool_status_call,
            "inspect_media":_probe_media,"extract_audio":_extract_audio,"transcribe_media":_transcribe,
-           "detect_scenes":_detect_scenes,"open_tool":_open_tool,"list_characters":_list_characters,"create_character_profile":_create_character,"save_shot_list":_save_shot_list}
+           "detect_scenes":_detect_scenes,"open_tool":_open_tool,"list_characters":_list_characters,"create_character_profile":_create_character,"save_shot_list":_save_shot_list,"comfyui_status":_comfyui_status,"list_comfyui_workflows":_list_comfyui_workflows,"upload_reference_to_comfyui":_upload_reference_to_comfyui,"submit_comfyui_workflow":_submit_comfyui_workflow,"get_comfyui_job":_get_comfyui_job}
 
 def _call_ollama(messages, model, url):
     payload={"model":model,"messages":messages,"tools":TOOL_DEFS,"stream":False,"options":{"temperature":0.25}}
