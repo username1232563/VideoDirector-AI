@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 import agent
 import setup_manager
+import managed_comfyui
 
 ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
 RESOURCE_ROOT = Path(getattr(sys, "_MEIPASS", ROOT))
@@ -95,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u=urlparse(self.path)
         if u.path=="/api/status":
-            self.send_json({"ok":True,"app":"VideoDirector AI","version":"0.2.0","tools":tool_status(),"projects":projects_list(),"ffmpeg":bool(shutil.which("ffmpeg")),"ffprobe":bool(shutil.which("ffprobe"))}); return
+            self.send_json({"ok":True,"app":"VideoDirector AI","version":"0.3.0","tools":tool_status(),"projects":projects_list(),"ffmpeg":bool(shutil.which("ffmpeg")),"ffprobe":bool(shutil.which("ffprobe")),"comfyui":managed_comfyui.snapshot()}); return
         if u.path=="/api/projects":
             self.send_json({"projects":projects_list()}); return
         if u.path=="/api/chats":
@@ -109,7 +110,9 @@ class Handler(BaseHTTPRequestHandler):
         if u.path=="/api/models":
             self.send_json(agent.ollama_models()); return
         if u.path=="/api/setup/status":
-            self.send_json(setup_manager.snapshot()); return
+            status=setup_manager.snapshot()
+            status["comfyui_runtime"]=managed_comfyui.snapshot()
+            self.send_json(status); return
         if u.path.startswith("/api/projects/"):
             pid=u.path.split("/")[-1]
             try:
@@ -197,8 +200,20 @@ def main():
     (DATA/"chats").mkdir(parents=True,exist_ok=True)
     host=os.environ.get("VIDEODIRECTOR_HOST","127.0.0.1")
     port=int(os.environ.get("VIDEODIRECTOR_PORT","8765"))
+    server=ThreadingHTTPServer((host,port),Handler)
+    threading.Thread(target=server.serve_forever,daemon=True,name="VideoDirector-API").start()
     print(f"VideoDirector AI running at http://{host}:{port}")
     print(f"Project data: {DATA}")
-    ThreadingHTTPServer((host,port),Handler).serve_forever()
+    # ComfyUI is a private child process managed by this app, never a second UI.
+    managed_comfyui.ensure_started()
+    try:
+        import webview
+        webview.create_window("VideoDirector AI", f"http://{host}:{port}", width=1440, height=920, min_size=(980,680))
+        webview.start()
+    except ImportError:
+        if getattr(sys, "frozen", False):
+            raise RuntimeError("The desktop window component is missing from this build. Download the latest Windows EXE.")
+        webbrowser.open(f"http://{host}:{port}")
+        server.serve_forever()
 
 if __name__=="__main__": main()
