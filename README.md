@@ -32,18 +32,25 @@ Run `git submodule update --init --recursive` to populate the folders after a no
 
 ## What the workspace does today
 
-- Creates local projects and manifests.
-- Copies source media into a project without modifying the original.
-- Supports video, audio and subtitle imports.
-- Uses FFprobe when installed to inspect media.
-- Detects whether upstream source folders are present.
-- Opens upstream source folders, or launches installed apps when configured.
+- Creates local projects with persistent manifests and separate folders for originals, references, workflows, scripts, generated media and exports.
+- Imports video, audio, images and ComfyUI API-format workflow JSON without changing source files.
+- Uses FFprobe to inspect media when FFmpeg is installed.
+- Keeps local chat history and sends project context to a Qwen model through Ollama.
+- Lets Qwen call an allowlisted set of local tools when relevant: inspect projects/media, extract audio and frames, create contact sheets and proxies, trim clips, normalize audio, transcribe speech, detect scenes, manage character bibles and save shot lists.
+- Connects to the local ComfyUI API to submit imported workflows, check jobs and copy generated outputs into the project.
+- Shows tool availability and opens installed upstream applications or their source folders.
 
-**Important:** Opening a source folder is not the same as launching a built application. Install each upstream tool using its own current instructions, then configure its launch command as described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+## AI Director and character continuity
 
-## Current integration status
+Start Ollama and select a Qwen model that supports tool calling in Settings. The AI Director automatically chooses relevant tools for each request; it does not run every tool on every message. Chat history is stored locally.
 
-This is the first functional orchestration shell, not yet a fully automated one-click AI editor. The upstream tools have different runtimes, models and project formats. Verified adapters, background job management, scene analysis, script generation and final render automation are planned next. No unsupported API calls are faked.
+Project character profiles keep fixed visual identity details, reference image IDs, default outfits and voice notes. Shot lists can change events, locations, outfits and actions while keeping character identity details attached. Import a ComfyUI API workflow and reference images to generate through your local ComfyUI server.
+
+## Integration boundaries
+
+OpenCut, OpenDub, VoiceStudio, LTX Desktop and MuseTalk remain separate upstream applications with their own dependencies and project formats. OpenCut/OpenDub/VoiceStudio/LTX are currently launched through documented handoffs; MuseTalk requires its own environment and model weights and is not yet an automatic end-to-end adapter. ComfyUI API workflow submission is integrated, but a suitable API-format workflow and its custom nodes/models must already be installed.
+
+See [docs/AI_TOOLS.md](docs/AI_TOOLS.md), [UPSTREAM.md](UPSTREAM.md), [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md), and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 See [UPSTREAM.md](UPSTREAM.md), [INTEGRATION_PLAN.md](INTEGRATION_PLAN.md), and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
